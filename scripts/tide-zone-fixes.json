@@ -1,0 +1,7 @@
+{
+  "_about": "Stations NOAA files under the wrong time zone, so a page built from that record is an hour off, all year or in summer. NOAA's UTC times are right: each was checked against its neighbours (2026-12-24). 'filed' is the zone NOAA's station record implies, 'noaa' the zone its local times (lst_ldt) are really written in, 'zone' the one people there keep. Found by looking up all 502 places on a time zone map; only these four disagreed.",
+  "8729547": { "filed": "America/New_York", "noaa": "America/New_York", "zone": "America/Chicago", "place": "Okaloosa Island, Fort Walton Beach FL" },
+  "8728486": { "filed": "America/Chicago", "noaa": "America/Chicago", "zone": "America/New_York", "place": "St. George Island FL" },
+  "1612401": { "filed": "America/Adak", "noaa": "Pacific/Honolulu", "zone": "Pacific/Honolulu", "place": "Pearl Harbor HI - the record claims daylight time, the times themselves do not use it" },
+  "9462450": { "filed": "America/Adak", "noaa": "America/Adak", "zone": "America/Nome", "place": "Nikolski AK - Alaska time, east of 169.5 W" }
+}

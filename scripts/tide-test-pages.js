@@ -22,6 +22,8 @@ const PAGES = process.env.TIDE_PAGES || path.join(__dirname, '..', 'apps', 'tide
 const CACHE = path.join(__dirname, '.tide-places-cache');
 const rd = f => JSON.parse(fs.readFileSync(f, 'utf8'));
 const q = (a, f) => a.slice().sort((x, y) => x - y)[Math.floor(f * (a.length - 1))];
+// NOAA's local times are read in the zone NOAA wrote them in (tide-zone-fixes.json)
+const ZONE_FIX = rd(path.join(__dirname, 'tide-zone-fixes.json'));
 const ENGINE = process.argv.includes('--engine');
 let pass = 0, fail = 0, skipped = 0, failed = [], gate = 0, gateBad = [];
 // NOAA's lst_ldt "YYYY-MM-DD HH:MM" in zone tz -> ms (the method of place.js)
@@ -46,7 +48,9 @@ for (const slug of fs.readdirSync(PAGES).sort()) {
 
   // ---- the gate: saved turns == NOAA's official turns
   const want = new Map();
-  for (const p of lead.concat(preds)) want.set(localToMs(p.t, S.tz), p);
+  const fix = ZONE_FIX[S.id];
+  if (fix && S.tz !== fix.zone) { gateBad.push(slug); console.log('GATE FAIL zone', S.id, slug, S.tz); continue; }
+  for (const p of lead.concat(preds)) want.set(localToMs(p.t, fix ? fix.noaa : S.tz), p);
   const got = [];
   if (S.turns) { let mm = S.turns[0]; for (let k = 0; k < S.turns[1].length; k++) { mm += S.turns[2][2 * k]; got.push({ t: mm * 60e3, v: S.turns[2][2 * k + 1] / 1000, type: S.turns[1][k] }); } }
   const bad = got.length !== want.size || got.some(g => { const p = want.get(g.t); return !p || p.type !== g.type || Math.abs(+p.v - g.v) > 0.00051; });
