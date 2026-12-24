@@ -3,16 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#ffffff">
 <link rel="preload" as="image" href="shore.webp">
 <meta name="app" content="tide">
-<!-- Search and sharing (2026-11-12). The tab title and description name what
-     people type - "tide times", "next high tide" - because "Tide" alone
-     tells a search engine nothing. The page itself is unchanged.
-     The domain is written out in full here and in robots.txt, sitemap.xml and
-     site.webmanifest; if it changes, change all four. -->
-<title>Tide times near me: next high &amp; low tide, anywhere — tidehere</title>
+<title>Tide times near me | Next high and low tide · TideHere</title>
 <meta name="description" content="Find the next high and low tides, explore a seven-day tide chart and check daylight lows. NOAA predictions near stations and model estimates elsewhere.">
 <link rel="canonical" href="https://tidehere.app/">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
@@ -36,7 +31,7 @@
 {"@type":"WebSite","@id":"https://tidehere.app/#site","url":"https://tidehere.app/","name":"tidehere","inLanguage":"en"},
 {"@type":"WebApplication","@id":"https://tidehere.app/#app","url":"https://tidehere.app/","name":"Tide","isPartOf":{"@id":"https://tidehere.app/#site"},
  "description":"Tide times for any coast: the next high and low tide, the tide curve for today and the week ahead, moon and sun times, on a globe seen from the moon.",
- "applicationCategory":"UtilitiesApplication","operatingSystem":"Any","browserRequirements":"Requires JavaScript and WebGL",
+ "applicationCategory":"UtilitiesApplication","operatingSystem":"Any","browserRequirements":"Requires JavaScript and Canvas",
  "isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},
  "image":"https://tidehere.app/share.png"}
 ]}</script>
@@ -50,7 +45,7 @@
 <noscript>Enable JavaScript for the globe and planner, or <a style="color:inherit" href="/tide-times/">browse tide tables by place</a>.</noscript>
 <main id="tp-main" hidden>
   <header class="tp-head">
-    <a class="tp-logo" href="./" aria-label="TideHere home">
+    <a class="tp-logo" id="tp-logo-home" href="./" aria-label="TideHere home">
       <svg viewBox="0 0 60 50" width="54" height="45" aria-hidden="true">
         <circle cx="30" cy="22" r="16" fill="#ffbc23"/>
         <path d="M3 26Q10 19 18 25T34 25T50 25L57 26V45H3Z" fill="#fff"/>
@@ -71,10 +66,18 @@
   <div class="tp-hero">
     <div class="tp-sea" aria-hidden="true"></div>
     <section class="tp-intro">
-      <div class="tp-kicker"><span id="tp-meta"></span></div>
-      <h1 id="tp-name">Tide times</h1>
+      <div class="tp-kicker">
+        <span id="tp-meta"></span>
+        <button type="button" id="tp-pin" aria-pressed="false" title="Open this coast first on this browser" hidden>
+          <svg viewBox="0 0 24 24" width="17" height="17" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true"><path d="M5 4q0-1 1-1h12q1 0 1 1v17l-7-5-7 5Z" stroke-linejoin="round"/></svg>
+          <span id="tp-pin-label">Set home</span>
+        </button>
+      </div>
+      <p id="tp-notice" role="status"></p>
+      <button type="button" id="tp-featured" hidden>Featured coast · Find yours <span aria-hidden="true">↗</span></button>
+      <h1 id="tp-name" tabindex="-1">Tide times</h1>
       <p id="tp-inland"></p>
-      <p id="tp-state" aria-live="polite">Finding the next tide…</p>
+      <p id="tp-state" role="status">Finding the next tide…</p>
       <button id="tp-retry" type="button" hidden>Retry forecast</button>
       <div id="tp-next" hidden></div>
       <p id="tp-temps"></p>
@@ -84,32 +87,34 @@
   <section id="tp-forecast" hidden>
     <div class="tp-row">
       <h2>Tide chart</h2>
-      <div class="tp-settings"><button id="tp-units" title="Change height units"></button><button id="tp-datum" title="Height reference"></button><button id="tp-share"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M6 11H4v10h16V11h-2"/></svg>Share day</button></div>
+      <div class="tp-settings"><button id="tp-units" title="Change height units" aria-label="Change height units"></button><button id="tp-datum" title="Change height reference"></button><button id="tp-share"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M6 11H4v10h16V11h-2"/></svg>Share day</button></div>
     </div>
     <div id="tp-days" role="group" aria-label="Choose a day"></div>
-    <div class="tp-row tp-legend"><span id="tp-daytitle"></span><output id="tp-probe"></output><button id="tp-now">Back to now</button></div>
+    <div class="tp-row tp-legend"><span id="tp-daytitle"></span><output id="tp-probe"></output><button id="tp-now">Now</button></div>
     <div id="tp-chart" role="slider" tabindex="0" aria-label="Explore the predicted tide height by time" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
       <svg id="tp-svg" aria-hidden="true"></svg>
     </div>
-    <div class="tp-row tp-hint"><span>Drag the boat to explore the day</span><span id="tp-level"></span></div>
-    <div id="tp-events"></div>
+    <div class="tp-row tp-hint"><span>Drag the boat to check a time</span><span id="tp-level"></span></div>
+    <div id="tp-events" role="group" aria-label="Jump to high or low tide"></div>
     <div id="tp-sky"></div>
     <section id="tp-daylight" hidden><h2>Low tides in daylight</h2>
-      <p>Upcoming lows between sunrise and sunset this week</p>
+      <p>Pick a low tide to see it on the chart.</p>
       <div id="tp-lows"></div>
     </section>
   </section>
   <footer>
-    <div><p id="tp-source"></p><p id="tp-err"></p><p id="tp-official"></p><p>The curve estimates height between tide turns. The sunny band marks daylight. Check the time zone above. Manually picked points use UTC.</p></div>
+    <div><p id="tp-source"></p><p id="tp-err"></p><p id="tp-official"></p><p>The line estimates water height between tide turns. Yellow marks daylight. Times use the coast’s time zone, or UTC for a point picked by hand.</p></div>
     <details><summary>Sources &amp; privacy</summary>
-      <p>NOAA station predictions where available. Open-Meteo marine model elsewhere. Local weather and geocoding by Open-Meteo. Mean sea level is approximate. MLLW means mean lower low water.</p>
-      <p>This browser remembers up to three recent places. Searches go to Open-Meteo. Forecast providers receive coordinates or a station ID to return local data. Device location is optional. Holding a point on the globe sends its coordinates to BigDataCloud to find its name.</p>
+      <p>NOAA station predictions where available. Open-Meteo marine model elsewhere. Local weather and geocoding by Open-Meteo. MSL means mean sea level and is approximate here. MLLW means mean lower low water.</p>
+      <p>This browser remembers up to three recent places and your optional home coast. Choose Home again to unpin it. Searches go to Open-Meteo. Forecast providers receive coordinates or a station ID to return local data. Device location is optional. Holding a point on the globe sends its coordinates to BigDataCloud to find its name.</p>
       <p>Ocean field from EOT20, Hart-Davis et al. (2021), DGFI-TUM, <a href="https://doi.org/10.17882/79489">CC BY 4.0</a>, reduced to 1°. Natural Earth coastlines. Astronomy Engine by Don Cross.</p>
     </details>
+    <button id="tp-clear" hidden>Forget saved coasts</button>
     <nav><a href="/tide-times/">Browse tide tables</a><a href="/moon/">Moon phase today</a></nav>
   </footer>
   <dialog id="tp-dialog" aria-labelledby="tp-share-title">
     <div class="tp-row"><h2 id="tp-share-title">Share tides</h2><button id="tp-close">Close</button></div>
+    <p id="tp-link-note"></p>
     <textarea id="tp-msg" rows="10" readonly aria-label="Forecast message"></textarea>
     <div class="tp-row"><button id="tp-copy">Copy message</button><span id="tp-status" role="status"></span><button id="tp-send">Share</button></div>
   </dialog>
@@ -118,8 +123,8 @@
   <div class="at-banner">
     <div class="at-logo">tide<span>here</span></div>
     <div id="at-switch" role="group" aria-label="Globe layer">
-      <button id="at-tides" aria-pressed="true">Tides</button>
-      <button id="at-sun" aria-pressed="false">Day &amp; night</button>
+      <button id="at-tides" aria-pressed="true"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 8q3-4 7 0t7 0q3-3 6 0M2 15q3-4 7 0t7 0q3-3 6 0"/></svg>Tides</button>
+      <button id="at-sun" aria-pressed="false"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>Day &amp; night</button>
     </div>
     <button type="button" id="tp-back" hidden>Tide planner</button>
   </div>
@@ -147,7 +152,7 @@
     <button class="at-port" id="at-p13" hidden><span>Lima</span></button>
     <button class="at-port" id="at-p14" hidden><span>Dakar</span></button>
   </div>
-  <div id="at-legend"><span id="at-scale">Loading tide model…</span><span id="at-help">Drag to spin · Hold to pick a coast</span></div>
+  <div id="at-legend"><button id="at-reload" hidden>Retry tide model</button><span id="at-scale">Loading tide model…</span><span id="at-help">Drag to spin · Hold to pick a coast</span></div>
 </div>
 
 
@@ -163,7 +168,7 @@
   <button class="word pick-use" type="button" id="pick-use">Use this place</button>
 </div>
 
-<!-- Readout: rows written onto the field, top-left. Numerals first. -->
+<!-- Current coast on the globe -->
 <section id="readout" class="readout" hidden>
   <div class="ro-rule" id="ro-rule"></div>
   <!-- phase 10: up to three saved places — tapping the name cycles them
@@ -173,6 +178,7 @@
   <p class="ro-state" id="ro-state" aria-live="polite"></p>
   <p class="ro-temp" id="ro-temp"></p>
   <canvas id="curve" class="ro-curve" aria-hidden="true"></canvas>
+  <button id="at-forecast" type="button">View tide chart <span aria-hidden="true">→</span></button>
   <button id="btn-detail" class="word ro-detail-toggle" type="button"
           aria-expanded="false" aria-controls="ro-detail">Detail</button>
   <div id="ro-detail" class="ro-detail" hidden>
@@ -205,7 +211,7 @@
      Recent places are saved in your browser.</p>
   <input id="place-input" class="field" type="text" inputmode="search"
          placeholder="a beach, a harbour, a town" aria-label="Place name" spellcheck="false">
-  <ul id="place-results" class="place-results" role="listbox" hidden></ul>
+  <ul id="place-results" class="place-results" hidden></ul>
   <div class="locate-actions">
     <button class="word" type="submit">Search</button>
     <button class="word" type="button" id="use-device">Use my location</button>
@@ -229,7 +235,7 @@
   <button id="btn-hide" class="word" type="button" aria-pressed="false">Hide</button>
   <button id="btn-listen" class="word" type="button" aria-pressed="false">Listen</button>
   <button id="btn-where" class="ctl-icon" type="button" aria-label="Find a coast">Find coast</button>
-  <button id="btn-about" class="ctl-icon" type="button" aria-label="About Tide" aria-expanded="false">Info</button>
+  <button id="btn-about" class="ctl-icon" type="button" aria-label="About TideHere" aria-expanded="false">Info</button>
 </div>
 
 <!-- About: sources, what this is not -->

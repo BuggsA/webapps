@@ -11,10 +11,16 @@ Open http://127.0.0.1:8090/ for the planner or http://127.0.0.1:8090/?view=globe
 ## How the two views fit together
 
 - `planner.js` renders upcoming tides, a draggable chart, seven local dates, sunrise and sunset, upcoming daylight lows, and a shareable text summary. It loads before `tide.js`. Each view uses the same place, forecast, units and height reference.
-- With no saved place the planner features Atlantic City, NJ. The example coast uses the same live provider path as search results and is never saved automatically. A direct globe visit starts with the whole planet. The browser remembers up to three user-selected places.
+- With no saved place the planner features Atlantic City, NJ. The example coast uses the same live provider path as search results and is never saved automatically. A direct globe visit starts with the whole planet. The browser remembers up to three recent places. Set home pins a coast independently of recents. The footer can clear both.
 - `tide.js` handles place selection, forecasts, astronomy and the interactive canvas. A NOAA station within 15 km takes priority. Elsewhere the app labels Open-Meteo results as model estimates. Heights between NOAA high and low predictions are interpolated. The chart is for planning only. Check official local tables and advice for navigation and safety.
 - Explore globe loads the EOT20 field on demand. In Tides mode, color represents modeled tide relative to its mean. Day & night shows sunlight instead. The pin button toggles named coasts. The globe button resets zoom. Moon view follows the point under the Moon. Play advances one hour per second. A long press looks up a coast using BigDataCloud and previews the point before it is saved. Named ports include a time zone. Manually picked points use UTC.
 - `planner.css` and `atlas.css` style the planner and the globe respectively, alongside the original `tide.css`. The decorative lighthouse panorama in `shore.webp` is generated artwork. The forecast chart and globe are drawn in code.
+
+## Sharing and fallback
+
+- Share day puts a named coast and the local date in the URL fragment. The starter towns and globe ports resolve locally. Search results are looked up again by name and must match the original geocoder ID. The recipient keeps their own default coast. Device fixes and points picked by hand share text only.
+- If NOAA fails for a starter station, the planner tries the existing static tide table. It checks the station ID and seven-day coverage before using any predictions. The packed heights are thousandths of a foot above MLLW. Rebuild the table pages on their normal schedule. Expired cache data is labeled and cannot be shared.
+- The browser Back and Forward controls switch between the planner and the globe. A globe link can use `?view=globe`.
 
 ## Checks
 
@@ -35,16 +41,7 @@ The test script uses the real bundled astronomy, harmonics and coast data with s
   `lib/harmonics.js` — the harmonic prediction core (ours), gated against
   NOAA official predictions by `scripts/tide-test-harmonics.js`.
 
-**Cost:** nothing. Pure static HTML/CSS/JS — no backend, no build, no
-CDNs. Runtime network, all keyless, CORS-open, cached in `localStorage`
-and optional: Open-Meteo Marine (`sea_level_height_msl`, 15-minutely,
-one call per place, 6 h cache), Open-Meteo geocoding (search box only),
-NOAA CO-OPS predictions (one call per nearby US station, 24 h cache).
-The globe, the tide field and all astronomy are computed locally; with
-the network unplugged the globe runs and the readout works from cache
-for up to fifteen days. Your place is stored in `localStorage` only and
-never sent anywhere except as the coordinates of the sea-level request.
-Telemetry (`telemetry.js`) ships dormant — `ENDPOINT = ''`.
+**Network and storage.** The app is static. A forecast may send a station ID to NOAA or coordinates to Open-Meteo for marine and weather data. Search uses Open-Meteo. A long press on the globe requests a place name from BigDataCloud. The map, astronomy and tide field use local assets. Forecast cache entries are separate from home and recent places. NOAA predictions are cached for 24 hours and marine forecasts for six hours. Telemetry has no configured endpoint.
 
 **Place pages** (`tide-times/`, 2026-11-12): one page per NOAA tidal
 water-level station, plus (2026-11-16, Batch A) 173 NOAA harmonic prediction

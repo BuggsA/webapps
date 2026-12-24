@@ -191,8 +191,14 @@ async function loadLand() {
   if (!land50) buildLandMask(land110);
   dirty = true;
 }
-async function loadCoast() {
-  if (land50 || loadCoast.busy) return; loadCoast.busy = true;
+function loadCoast() {
+  if (land50) return;
+  if (!loadCoast.pending) {
+    loadCoast.pending = fetchCoast().finally(() => { loadCoast.pending = null; });
+  }
+  return loadCoast.pending;
+}
+async function fetchCoast() {
   try {
     const r = await fetch('data/land-50m.bin'); const ab = await r.arrayBuffer();
     const dv = new DataView(ab); let o = 8; const n = dv.getUint32(4, true); const rings = [];
@@ -203,7 +209,7 @@ async function loadCoast() {
       rings.push(ring);
     }
     land50 = rings; geo50 = prepRings(rings); buildLandMask(land50); dirty = true;
-  } catch (_) { loadCoast.busy = false; }
+  } catch (_) { /* Use the coarser local coastline when available. */ }
 }
 async function loadField() {
   fieldStatus='pending';
@@ -481,6 +487,7 @@ function atlasMode(next){
   const label=layer==='sun'?'Night to daylight':field?'Lower to higher model tide':fieldStatus!=='failed'?'Loading tide model…':'Tide model unavailable';
   $('at-scale').classList.toggle('sun',layer==='sun');
   $('at-scale').textContent=label;
+  $('at-reload').hidden = layer !== 'tides' || fieldStatus !== 'failed';
   dirty=true;
 }
 function atlasSetup(){
@@ -494,6 +501,14 @@ function atlasSetup(){
       enter({name,lat,lon,tz,country},'search');
     };
   }
+  $('at-reload').onclick = () => loadField();
+  $('at-forecast').onclick = () => {
+    $('tp-back').click();
+    if (!$('tp-forecast').hidden) {
+      $('tp-chart').focus({preventScroll:true});
+      $('tp-forecast').scrollIntoView({block:'start'});
+    }
+  };
   $('at-tides').onclick=()=>atlasMode('tides');
   $('at-sun').onclick=()=>atlasMode('sun');
   $('at-plus').onclick=()=>zoomBy(1.52,cx,cy);
@@ -520,11 +535,11 @@ function atlasUnlock(){
   view.pan={lat:cam.lat,lon:cam.lon};view.zoom=cam.zoom;
 }
 function atlasLayout(){
-  const phone=W<760, compact=Hh<=570;
+  const phone=W<=760, compact=Hh<=570;
   const show=state.located&&!el.readout.hidden&&!textHidden;
   const gutter=show&&!phone?Math.min(380,W*.36):0;
-  const top=compact?64:phone?(show?Math.min(316,Hh*.39):176):87;
-  const bottom=compact?(phone?108:84):phone?204:142;
+  const top=compact?65:phone?(show?Math.min(331,128+Hh*.25):176):87;
+  const bottom=compact?(phone?120:84):phone?(show?182:204):142;
   const room=Math.max(112,Hh-top-bottom);
   cx=(W+gutter)/2;
   cy=top+room/2;
@@ -534,13 +549,13 @@ function atlasLayout(){
 function atlasLabels(){
   const show=state.located&&!el.readout.hidden&&!textHidden;
   const focus=!!pendingPick||!el.locate.hidden||!el.about.hidden;
-  const maxY=Hh-(Hh<=570?105:W<760?205:148);
-  const used=[],phoneSpace=W<760&&Hh>570;
+  const maxY=Hh-(Hh<=570?120:W<=760?184:148);
+  const used=[],phoneSpace=W<=760&&Hh>570;
   for(let i=0;i<ports.length;i++){
     const [,lat,lon]=ports[i],pin=$('at-p'+i);
     const [x,y,z]=project(lat,lon),px=cx+x*R,py=cy-y*R;
     const visible=portsVisible&&!focus&&z>.31&&px>60&&px<W-60&&py>(phoneSpace?212:114)&&py<maxY&&
-      !(show&&(W<760?py<283:px<420))&&!(px>W-130&&py>Hh*.31&&(!phoneSpace||show))&&
+      !(show&&(W<=760?py<Math.min(375,172+Hh*.25):px<420))&&!(px>W-130&&py>Hh*.31&&(!phoneSpace||show))&&
       (!state.located||kmBetween(state.coastLat,state.coastLon,lat,lon)>75)&&
       !used.some(pos=>Math.abs(pos[0]-px)<115&&Math.abs(pos[1]-py)<57);
     pin.hidden=!visible;
@@ -660,7 +675,7 @@ function paintPick() {
   ctx.fillStyle = 'rgba(243,238,228,0.85)';
   ctx.beginPath(); ctx.arc(px, py, 2, 0, Math.PI * 2); ctx.fill();
   const cw = el.pick.offsetWidth || 220, ch = el.pick.offsetHeight || 70;
-  const m=14,topLimit=Hh<=570?70:W<760?116:80;
+  const m=14,topLimit=Hh<=570?70:W<=760?116:80;
   const bottomLimit = (el.controls.hidden ? Hh : el.controls.getBoundingClientRect().top) - m;
   const lx = clamp(px + 18, m, Math.max(m, W - cw - m));
   const ly = clamp(py + 16, topLimit, Math.max(topLimit, bottomLimit - ch));
@@ -903,12 +918,55 @@ function attachExtras(series, lat, lon, key) {
     });
   }
 }
-let placeVersion = 0;
+// Same NOAA data as the five static starter pages. Never extrapolate.
+const starterTables={
+  '8534720':'atlantic-city-nj','8443970':'boston-ma','8724580':'key-west-fl',
+  '9414290':'san-francisco-ca','9447130':'seattle-wa'
+};
+async function fetchJSON(url,timeout=9500){
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),timeout);
+  try {
+    const response=await fetch(url,{signal:controller.signal});
+    if(!response.ok)throw Error('Provider unavailable');
+    return await response.json();
+  } finally { clearTimeout(timer); }
+}
+async function stationTable(st){
+  const slug=starterTables[st.id];
+  if(!slug)return null;
+  const response=await fetch('tide-times/'+slug+'/');
+  if(!response.ok)return null;
+  const body=await response.text();
+  const tag=body.match(/<script type="application\/json" id="station">([^<]+)<\/script>/);
+  if(!tag)return null;
+  const data=JSON.parse(tag[1]);
+  if(data.id!==st.id||!data.turns)return null;
+  const [start,types,pairs]=data.turns;
+  if(!Number.isInteger(start)||!/^[HL]+$/.test(types)||pairs.length!==2*types.length)return null;
+  let minute=start;
+  const raw=[], now=Date.now();
+  for(let i=0;i<types.length;i++){
+    minute+=pairs[2*i];
+    const t=minute*60000,v=pairs[2*i+1]*0.0003048; // thousandths of a foot to metres
+    if(!Number.isFinite(t)||!Number.isFinite(v)||(i&&pairs[2*i]<=0))return null;
+    if(t>=now-4*DAY&&t<=now+16*DAY)raw.push({t,v,type:types[i]});
+  }
+  if(!raw.length||raw[0].t>now||raw.at(-1).t<now+7*DAY)return null;
+  return {...stationSeries(st,raw),fromTable:true};
+}
+function stationSeries(st,raw){
+  const mean=raw.reduce((sum,x)=>sum+x.v,0)/raw.length;
+  const turns=raw.map(x=>({...x,v:x.v-mean}));
+  return {src:'noaa',name:titleCase(st.name),turns,pts:null,mllwOffset:-mean};
+}
+
+let placeVersion = 0, seriesRequest = 0;
 async function loadSeries() {
-  const version = placeVersion;
+  const version = placeVersion,request = ++seriesRequest;
   const lat = state.coastLat, lon = state.coastLon;
   await loadStations();
-  if (version !== placeVersion) return;
+  if (version !== placeVersion || request !== seriesRequest) return;
   const st = nearestStation(lat, lon);
   // ':v2' bumps past any cached NOAA series from before mllwOffset existed
   // (unlike the model path, NOAA has no async step to backfill it lazily —
@@ -917,30 +975,23 @@ async function loadSeries() {
   // on it — cheap insurance the next time this shape changes.
   const key = st ? 'tide.noaa:' + st.id + ':v2' : 'tide.om:' + lat.toFixed(2) + ',' + lon.toFixed(2) + ':v2';
   const cached = cacheGet(key, st ? 24 * 3600e3 : 6 * 3600e3);
-  if (cached && !cached.stale) { state.series = cached; updateReadout(true); attachExtras(cached, lat, lon, key); return; }
+  if (cached && !cached.stale && cached.turns?.[0]?.t <= Date.now() && cached.turns.at(-1)?.t > Date.now()) { state.series = cached; updateReadout(true); attachExtras(cached, lat, lon, key); return; }
   try {
     let series;
     if (st) {
       const url = 'https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?product=predictions&station=' + st.id
         + '&begin_date=' + ymd(Date.now() - 4 * DAY) + '&end_date=' + ymd(Date.now() + 16 * DAY)
         + '&datum=MLLW&units=metric&time_zone=gmt&interval=hilo&format=json';
-      const j = await (await fetch(url)).json();
+      const j = await fetchJSON(url, starterTables[st.id] ? 4500 : 9500);
       if (!j.predictions || !j.predictions.length) throw new Error('noaa');
       // MLLW → about mean tide level: subtract the mean of the highs and lows
       // (subordinate stations have no MSL datum; MTL ≈ MSL to a few cm)
       const raw = j.predictions.map(p => ({ t: Date.parse(p.t.replace(' ', 'T') + 'Z'), v: Number(p.v), type: p.type }));
-      const mean = raw.reduce((a, x) => a + x.v, 0) / raw.length;
-      const turns = raw.map(x => ({ t: x.t, v: x.v - mean, type: x.type }));
-      // the predictions above were already fetched with datum=MLLW, so
-      // "raw" (before the MTL-centring subtraction) IS the official
-      // MLLW-referenced height — the offset back to it is just +mean,
-      // i.e. MLLW sits at v = −mean in the now-centred frame. Exact, not
-      // an estimate: no separate datums lookup needed for NOAA stations.
-      series = { src: 'noaa', name: titleCase(st.name), turns, pts: null, mllwOffset: -mean };
+      series = stationSeries(st,raw);
     } else {
       const url = 'https://marine-api.open-meteo.com/v1/marine?latitude=' + lat.toFixed(3) + '&longitude=' + lon.toFixed(3)
         + '&minutely_15=sea_level_height_msl&past_days=3&forecast_days=15&timeformat=unixtime&timezone=UTC';
-      const j = await (await fetch(url)).json();
+      const j = await fetchJSON(url);
       const T = j.minutely_15.time, V = j.minutely_15.sea_level_height_msl;
       const vals = new Float64Array(V.length);
       for (let i = 0; i < V.length; i++) vals[i] = V[i] == null ? (i ? vals[i - 1] : 0) : V[i];
@@ -948,14 +999,18 @@ async function loadSeries() {
       const turns = H.extrema(vals, t0, step).map(x => ({ t: x.t, v: x.v, type: x.type }));
       series = { src: 'model', name: '', turns, pts: { t0, step, v: Array.from(vals) } };
     }
-    if (version !== placeVersion) return;
+    if (version !== placeVersion || request !== seriesRequest) return;
+    if (!series.turns.some(x => x.t <= Date.now()) || !series.turns.some(x => x.t > Date.now()) ||
+        series.turns.some(x => !Number.isFinite(x.v) || !Number.isFinite(x.t))) throw Error('No usable forecast');
     state.series = series; cacheSet(key, series);
     attachExtras(series, lat, lon, key);
     track('series', { src: series.src, ok: 1 });
   } catch (_) {
-    if (version !== placeVersion) return;
-    state.series = cached ? { ...cached.stale, expired: true } : null;
-    TidePlanner.fail();
+    if (version !== placeVersion || request !== seriesRequest) return;
+    const backup = st ? await stationTable(st).catch(() => null) : null;
+    if (version !== placeVersion || request !== seriesRequest) return;
+    state.series = backup || (cached?.stale?.turns?.length ? { ...cached.stale, expired: true } : null);
+    if (!backup) TidePlanner.fail();
     track('series', { ok: 0 });
   }
   updateReadout(true);
@@ -1316,7 +1371,7 @@ function updateReadout(force) {
     el.roSun.innerHTML = `Sun rises ${tt(sr.rise)} · sets ${tt(sr.set)}`;
   } catch (_) { el.roMoon.textContent = ''; el.roSun.textContent = ''; }
   if (s) {
-    el.roSrc.textContent = (s.expired ? 'Old cached forecast · ' : '') + (s.src === 'noaa' ? `Official NOAA prediction · ${s.name}` : 'Model estimate · Open-Meteo · heights about mean sea level');
+    el.roSrc.textContent = (s.expired ? 'Old cached forecast · ' : '') + (s.src === 'noaa' ? ((s.fromTable?'Saved NOAA table':'NOAA prediction')+' · '+s.name) : 'Model estimate · Open-Meteo · heights about mean sea level');
     // phase 11 error note: the model path only, right on the source line
     // (not just tucked away in About) — the honesty about accuracy
     // belongs next to the numbers it qualifies.
@@ -1328,6 +1383,7 @@ function updateReadout(force) {
   el.roHand.innerHTML = `Not for navigation or safety. Official: ${off}.`;
   if(!s&&TidePlanner.failed)el.roState.textContent='Forecast unavailable. Try another coast.';
   if(state.tz==='UTC')el.roHand.innerHTML='Times in UTC. '+el.roHand.innerHTML;
+  $('at-forecast').hidden = !s;
   el.roCompare.textContent = modelComparisonLine(t);
   renderWeek();
   renderDaylight();
@@ -1566,16 +1622,16 @@ let places = (() => {
   } catch (_) {}
   return [];
 })();
-function loadPlace() { return places[0] || null; }
+function loadPlace() { return TidePlanner.home() || places[0] || null; }
 function rememberPlace() {
-  const cur = { lat: state.lat, lon: state.lon, place: state.place, tz: state.tz, country: state.country || '' };
+  const cur = TidePlanner.current();
   places = [cur, ...places.filter(p => kmBetween(p.lat, p.lon, cur.lat, cur.lon) > 1)].slice(0, MAX_PLACES);
   savePlaces(places);
 }
 function cyclePlace() {
   if (places.length <= 1) return;
   const next = places[1];
-  enter({ lat: next.lat, lon: next.lon, name: next.place, tz: next.tz, country: next.country }, 'cycle');
+  enter({ ...next, name: next.place }, 'cycle');
 }
 function syncPlaceControl() {
   const cyclable = places.length > 1;
@@ -1585,6 +1641,7 @@ function syncPlaceControl() {
 }
 el.roPlace.addEventListener('click', () => { cyclePlace(); track('cycle-place'); });
 function showLocate(show) {
+  if (!show) { ++searchSeq; clearTimeout(el.input._t); }
   el.locate.hidden = !show;
   el.controls.hidden = show;                      // one thing at the bottom edge at a time
   el.justLook.hidden = !(show && !state.located);
@@ -1594,9 +1651,8 @@ function showLocate(show) {
 function say(text) { el.msg.textContent = text; el.msg.hidden = !text; }
 async function geocode(name) {
   const url = 'https://geocoding-api.open-meteo.com/v1/search?name=' + encodeURIComponent(name) + '&count=6&language=en&format=json';
-  const r = await fetch(url); if (!r.ok) throw new Error('geocode ' + r.status);
-  const j = await r.json();
-  return (j.results || []).map(x => ({ lat: x.latitude, lon: x.longitude, tz: x.timezone, name: x.name, country: x.country_code,
+  const j = await fetchJSON(url,6000);
+  return (j.results || []).map(x => ({ id: x.id, lat: x.latitude, lon: x.longitude, tz: x.timezone || 'UTC', name: x.name, country: x.country_code,
                                        sub: [x.admin1, x.country].filter(Boolean).join(', ') }));
 }
 function renderResults(list) {
@@ -1625,15 +1681,23 @@ el.input.addEventListener('input', () => {
 el.locate.addEventListener('submit', async e => {
   e.preventDefault();
   const q = el.input.value.trim(); if (!q) return;
-  try { const list = await geocode(q); if (list.length) enter(list[0], 'search'); else say('Nothing found by that name.'); }
-  catch (_) { say('Search is offline — try "Use my location".'); }
+  const mine = ++searchSeq;
+  clearTimeout(el.input._t);
+  try {
+    const list = await geocode(q);
+    if (mine !== searchSeq) return;
+    if (list.length === 1) enter(list[0], 'search');
+    else if (list.length) renderResults(list);
+    else say('Nothing found by that name.');
+  } catch (_) { if (mine === searchSeq) say('Search is offline. Try using your location.'); }
 });
 el.useDevice.addEventListener('click', () => {
   if (!navigator.geolocation) { say('This browser has no location.'); return; }
+  const mine = ++searchSeq;
   say('Finding you…');
   navigator.geolocation.getCurrentPosition(
-    p => enter({ lat: p.coords.latitude, lon: p.coords.longitude, name: 'Where you are', tz: Intl.DateTimeFormat().resolvedOptions().timeZone, country: '' }, 'device'),
-    () => say('Location was refused — search by name instead.'),
+    p => mine === searchSeq && enter({ lat: p.coords.latitude, lon: p.coords.longitude, name: 'Where you are', tz: Intl.DateTimeFormat().resolvedOptions().timeZone, country: '' }, 'device'),
+    () => mine === searchSeq && say('Location was refused — search by name instead.'),
     { enableHighAccuracy: false, timeout: 12000, maximumAge: 600e3 });
 });
 el.justLook.addEventListener('click', () => { showLocate(false); track('justlook'); });
@@ -1641,9 +1705,9 @@ el.btnWhere.addEventListener('click', () => showLocate(el.locate.hidden));
 
 async function enter(item, how) {
   const version = ++placeVersion;
-  TidePlanner.switching(how);
+  TidePlanner.switching(how, item);
   state.airTemp = null; state.seaTemp = null;
-  clockAt=0;state.lat = item.lat; state.lon = item.lon; state.place = item.name; state.tz = item.tz || state.tz; state.country = item.country || '';
+  clockAt=0;state.lat = item.lat; state.lon = item.lon; state.place = item.name; state.tz = item.tz || 'UTC'; state.country = item.country || '';
   state.located = true; state.series = null; weekOpen = false; twilightCache.clear();
   state.coastLat=state.lat; state.coastLon=state.lon; state.inlandKm=0;
   if (TidePlanner.active) updateReadout(true);
@@ -1652,8 +1716,9 @@ async function enter(item, how) {
   const nc = nearestCoast(state.lat, state.lon);
   state.inlandKm = nc.km;
   if (nc.km > INLAND_KM) { state.coastLat = nc.lat; state.coastLon = nc.lon; } else { state.coastLat = state.lat; state.coastLon = state.lon; }
-  if (how !== 'featured') rememberPlace();
+  if (!['featured', 'shared', 'saved'].includes(how)) rememberPlace();
   showLocate(false);
+  if (!TidePlanner.active && textHidden) setTextHidden(false);
   el.readout.hidden = false; el.controls.hidden = false;
   updateReadout(true);
   flyToPlace();
@@ -1893,12 +1958,16 @@ el.btnHide.addEventListener('click', () => { setTextHidden(!textHidden); track('
 el.aboutClose.addEventListener('click', () => showAbout(false));
 window.addEventListener('keydown', e => {
   if (TidePlanner.active) return;
+  if (e.key === 'Escape' && !el.locate.hidden) {
+    showLocate(false);
+    el.btnWhere.focus();
+    return;
+  }
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
   if (e.key === 'Escape') {
     if (pendingPick) cancelPick();
     else if (!el.about.hidden) showAbout(false);
     else if (!el.roDetail.hidden) setDetail(false);
-    else if (!el.locate.hidden) showLocate(false);
     else backToMoon();
   }
   if (e.key === ' ' && e.target === document.body) { e.preventDefault(); el.btnPlay.click(); }
@@ -1907,7 +1976,7 @@ window.addEventListener('keydown', e => {
   if (e.key === '-' || e.key === '_') zoomBy(1 / 1.4, cx, cy);
 });
 window.addEventListener('resize', () => { resize(); if (state.located) updateReadout(true); sizeDetail(); });
-window.addEventListener('online', () => { if (state.located && !state.series) loadSeries(); });
+window.addEventListener('online', () => { if (state.located && (!state.series || state.series.expired || state.series.fromTable)) loadSeries(); });
 
 /* --- THE LOOP ---------------------------------------------------------- */
 let prevT = performance.now();
@@ -1947,19 +2016,17 @@ async function init() {
   // The planner has its own search field.
   el.moon.hidden = false;
   requestAnimationFrame(frame);              // paint() is already safe with no land/field/series loaded
-  // phase 10 first paint: land (and, for a returning visitor, the place
-  // series enter() kicks off) get a clear run at the connection before
-  // the ~1.5 MB field competes for bandwidth — "it is the linger, not
-  // the answer." paint() already draws a flat lit sphere the instant the
-  // frame loop starts, above, so nothing here delays the first pixel.
-  try { await loadLand(); } catch (_) { /* Search still works without the base map. */ }
-  // A direct globe link shouldn't start an unrelated featured-place request.
-  const openGlobe = new URLSearchParams(location.search).get('view') === 'globe';
-  if (!state.located && TidePlanner.active) {
-    if (saved) await enter({ ...saved, name: saved.place }, 'saved');
-    else if (!openGlobe) TidePlanner.initial();
+  const globe = new URLSearchParams(location.search).get('view') === 'globe';
+  const land = loadLand().catch(() => {});
+  if (globe) TidePlanner.openGlobe();
+  const version = placeVersion;
+  const shared = !globe && await TidePlanner.readLink();
+  if (version === placeVersion && (globe || TidePlanner.active)) {
+    if (shared) await enter(shared, 'shared');
+    else if (saved) await enter({ ...saved, name: saved.place }, 'saved');
+    else if (!globe) TidePlanner.initial();
   }
-  if (openGlobe && TidePlanner.active) $('tp-explore').click();
+  await land;
   track('load', { saved: saved ? 1 : 0, reduced: REDUCED ? 1 : 0 });
 }
 init();

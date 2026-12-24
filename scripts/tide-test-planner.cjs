@@ -8,16 +8,18 @@ assert.equal(new Set(ids).size,ids.length);
 const blank=()=>{}, image=(w,h)=>({data:new Uint8ClampedArray(w*h*4)});
 const ctx=new Proxy({createImageData:image,getImageData:(x,y,w,h)=>image(w,h),createRadialGradient:()=>({addColorStop:blank}),measureText:()=>({width:50})},{get:(o,k)=>o[k]??blank});
 class El{
- constructor(id){this.id=id;this.listeners={};this.classList={add:blank,toggle:blank,remove:blank};this.style={setProperty:blank};this.hidden=true;this.value='';this.innerHTML='';this.textContent='';this.children=[];this.clientWidth=490;this.clientHeight=420;}
+ constructor(id){this.id=id;this.listeners={};this.dataset={};this.classList={add:blank,toggle:blank,remove:blank};this.style={setProperty:blank};this.hidden=true;this.value='';this.innerHTML='';this.textContent='';this.children=[];this.clientWidth=490;this.clientHeight=420;}
  getContext(){return ctx}getBoundingClientRect(){return {width:0,height:0,top:0,left:0}}
  setPointerCapture(){}click(){return this.onclick?.()}setAttribute(k,v){this[k]=v}addEventListener(k,f){this.listeners[k]=f}focus(){} blur(){}scrollIntoView(){}contains(){return false} appendChild(){}prepend(){}showModal(){this.open=true}close(){this.open=false}
 }
 const baseTime=Date.parse('2026-12-24T16:36Z');
 class Clock extends Date{static now(){return baseTime}}
-async function make(query=""){
+async function make(query="",initial={}){
  const nodes=Object.fromEntries(ids.concat(['tp-marker','tp-dot']).map(id=>[id,new El(id)])),node=id=>{assert(nodes[id],id);return nodes[id]};
- const store={},doc=new El();doc.body=new El();doc.createElement=()=>new El();doc.getElementById=node;
- const fake={location:{search:query},URLSearchParams,Date:Clock,document:doc,Intl,performance,navigator:{language:'en-US',onLine:true},localStorage:{getItem:k=>store[k]??null,setItem:(k,v)=>store[k]=v},matchMedia:()=>({matches:false}),console,requestAnimationFrame:blank,addEventListener:blank,setTimeout,clearTimeout,scrollTo:blank,innerWidth:1100,innerHeight:780,fetch:async url=>{
+ const store={...initial},doc=new El();doc.body=new El();doc.createElement=()=>new El();doc.getElementById=node;
+ const location=new URL('https://tidehere.app/'+query);
+ const history={pushState:(_s,_t,url)=>location.href=url,replaceState:(_s,_t,url)=>location.href=url};
+ const fake={location,history,URL,AbortController,URLSearchParams,Date:Clock,document:doc,Intl,performance,navigator:{language:'en-US',onLine:true},localStorage:{getItem:k=>store[k]??null,setItem:(k,v)=>store[k]=v,removeItem:k=>delete store[k]},matchMedia:()=>({matches:false}),console,requestAnimationFrame:blank,addEventListener:blank,setTimeout,clearTimeout,scrollTo:blank,innerWidth:1100,innerHeight:780,fetch:async url=>{
   if(url.startsWith('data/')){
     const b=fs.readFileSync(path.join(app,url));
     return {ok:true,json:async()=>JSON.parse(b),arrayBuffer:async()=>b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength)};
@@ -98,6 +100,31 @@ async function make(query=""){
  node('btn-now').listeners.click();assert.equal(run('state.mode'),'live');
  node('tp-back').onclick();await new Promise(r=>setImmediate(r));assert.equal(run('TidePlanner.active'),true);
  assert.match(node('tp-source').textContent,/NOAA/);
+ assert.match(node('tp-svg').innerHTML,/Noon/);
+ node('tp-pin').onclick();
+ assert.equal(JSON.parse(store['tide.home']).place,'Atlantic City');
+ node('tp-q').listeners.focus();click({place:'1'});
+ await new Promise(r=>setImmediate(r));
+ assert.equal(node('tp-name').textContent,'Boston');
+ assert.equal(run('loadPlace().place'),'Atlantic City');
+ click({day:'1'});node('tp-share').onclick();
+ const url=new URL(node('tp-msg').value.split('\n').at(-1));
+ assert.match(url.hash,/coast=Boston&date=2026-12-25/);
+ const receiver=await make(url.hash,{'tide.home':store['tide.home']});
+ assert.equal(receiver.node('tp-name').textContent,'Boston');
+ assert.match(receiver.node('tp-daytitle').textContent,/Dec 25/);
+ assert(!receiver.store['tide.places']);
+ assert.equal(receiver.run('loadPlace().place'),'Atlantic City');
+ const expired=await make('#coast=Boston&date=2020-12-24');
+ assert.match(expired.node('tp-notice').textContent,/outside this week/);
+ assert.match(expired.node('tp-daytitle').textContent,/Dec 24/);
+ const restored=await make('',store);
+ assert.equal(restored.node('tp-name').textContent,'Atlantic City');
+ restored.node('tp-clear').onclick();assert(!restored.run('loadPlace()'));
+ restored.node('tp-explore').onclick();
+ assert.equal(restored.fake.location.search,'?view=globe');
+ restored.node('at-forecast').onclick();
+ assert.equal(restored.fake.location.search,'');
  const direct=await make('?view=globe');assert.equal(direct.run('TidePlanner.active'),false);
  direct.node('at-p0').onclick();await new Promise(r=>setImmediate(r));
  assert.equal(direct.run('state.place'),'Atlantic City');assert.equal(direct.run('state.tz'),'America/New_York');
@@ -106,6 +133,10 @@ async function make(query=""){
  direct.node('pick-use').listeners.click();
  await new Promise(r=>setImmediate(r));direct.run('updateClock()');
  assert.equal(direct.run('state.tz'),'UTC');assert.match(direct.node('clock').textContent,/UTC/);
+ direct.node('at-forecast').onclick();
+ direct.node('tp-share').onclick();
+ assert(!direct.node('tp-msg').value.includes('https://'));
+ assert(!direct.node('tp-msg').value.includes('39.3567'));
  const live=await make();assert(!live.store['tide.places']);
  assert.match(live.node('tp-source').textContent,/NOAA/);
  live.node('tp-datum').onclick();assert.match(live.node('tp-datum').textContent,/MLLW/);
@@ -144,6 +175,16 @@ async function make(query=""){
  await race.node('tp-retry').onclick();
  assert(!race.node('tp-share').disabled);
  assert(!race.run('state.series.expired'));
+ // Match the packed table on the static NOAA pages (minutes and thousandths of a foot).
+ const turns=[baseTime/60000-360,'LH'.repeat(19),Array.from({length:38},(_,i)=>[i?360:0,i%2?4000:1000]).flat()];
+ const mockTable=id=>async()=>({ok:true,text:async()=>'<script type="application/json" id="station">'+JSON.stringify({id,turns})+'</script>'});
+ race.fake.fetch=mockTable('8534720');
+ const backup=await race.run("stationTable({id:'8534720',name:'Atlantic City'})");
+ assert.equal(backup.fromTable,true);
+ assert(Math.abs(backup.turns[0].v-backup.mllwOffset-0.3048)<1e-8);
+ assert.equal(await race.run("stationTable({id:'8443970',name:'Boston'})"),null);
+ turns[0]-=20*1440;
+ assert.equal(await race.run("stationTable({id:'8534720',name:'Atlantic City'})"),null);
  const model=await make();
  model.fake.fetch=async url=>{
    if(!url.includes('sea_level_height_msl'))throw Error('offline');
@@ -155,6 +196,6 @@ async function make(query=""){
  assert.match(model.node('tp-source').textContent,/Open-Meteo/);
  assert.match(model.node('tp-next').innerHTML,/Next high tide/);
  assert(!model.node('tp-forecast').hidden);
- console.log('PASS · seven days, chart, globe deep link, moon, layers, drag, zoom, playback, port, storage, station logic, units, sharing, switching coasts, stale cache, retry and offline failure');
+ console.log('PASS · home coast, shared day, static NOAA backup, seven days, chart, globe deep link, moon, layers, drag, zoom, playback, port, storage, station logic, units, sharing, switching coasts, stale cache, retry and offline failure');
 })().catch(err=>{console.error(err.stack.slice(-700));process.exitCode=1});
 
