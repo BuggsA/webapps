@@ -8,30 +8,10 @@
    readout, inland grace, offline); Phase 3 time (scrub −3 d … +15 d,
    play at 1 h/s); Phase 4 chrome + a11y + reduced motion; Phase 5 finish.
 
-   ART DIRECTION: UNDER THE MOON (+ two borrows: the readout set as table
-   rows; height rendered as luminance of one sea hue). See
-   docs/tide-art-direction.md and run its checklist before every commit.
+   Seaside edition. Tides and sunlight are separate globe layers.
+   Ports and the selected-coast pennant use the same camera projection.
+   The planner and the globe share the original forecast and astronomy.
 
-   Model:  state.t is the master variable (ms, UTC). Everything on the
-           globe derives from t; the camera follows the sub-lunar point
-           at t unless the user has zoomed to a place. The readout derives
-           from t + the place's sea-level series.
-
-   MAP OF THIS FILE (search the ALL-CAPS tag to jump):
-     TUNABLES / STATE / ELEMENTS / SMALL MATH
-     COLOUR              — oklch → sRGB, the three luminance LUTs, the η→L map
-     ASTRONOMY GLUE      — subPoint() (sub-lunar / sub-solar), moon phase,
-                           rise/set, civil twilight (phase 9)
-     DATA                — loadLand(), loadCoast(), loadField(), loadStations()
-     FIELD               — computeField(t): η per 1° cell from the constituents,
-                           plus its spatial gradient (gradLat/gradLon) for RELIEF
-     CAMERA              — cam / target / drag offset / ease-back / fly-to
-     PROJECTION          — project(), frame constants (sun & moon in camera frame)
-     PAINT               — buildLandMask() (lat/lon raster), prepRings()/projectRings()
-                           (coast hairline only), paintSea() (per-pixel pass, incl. RELIEF
-                           shading — docs/tide-visibility-research.md §2, built 2026-09-16),
-                           paintCoast(), paintPlace(), paintMoon() + paintMoonLine()
-                           (tracked marker — same doc §3), paintGrain(), paintScrim()
      TIME MODEL          — now0, live / hold / play, scrub, clock
      PLACE + SERIES      — geocode, device, coast distance, NOAA proximity,
                            loadSeries() (cached), turning points, heightAt();
@@ -84,8 +64,7 @@ const TONE_GLIDE_S = 2.5;                   // "slow tone" — the pitch drifts,
 const LONGPRESS_MS   = 550;          // hold time to register a pick — matches Maps' own
 const LONGPRESS_SLOP = 8;            // px of drift tolerated before it's a drag, not a hold
 const SEA_L0 = 0.35, SEA_LA = 0.20;  // luminance: L = L0 + LA·tanh(|η/0.6|^0.65)
-const RELIEF_GAIN = 2, REL_CLAMP = 0.05;    // raking-light relief term — calibrated live: median
-// near-terminator ocean gradient ~0.009 raw -> ~0.018 L; the steepest ~10% saturate at the clamp.
+
 const LS_PLACE = 'tide.place';            // pre-phase-10 single-place key, migrated once (see `places` init)
 const LS_PLACES = 'tide.places';          // phase 10: up to 3, most-recently-used first
 const MAX_PLACES = 3;
@@ -115,8 +94,7 @@ let pendingPick = null;             // { lat, lon, x, y, name, country } — the
 let geo110 = null, geo50 = null;                     // rings as unit vectors + a bounding cap
 let field = null;                                   // { names, ampC[], ampS[], N, nlon, nlat, lon0, lat0 }
 const eta = new Float32Array(360 * 180);
-// spatial gradient of eta (deg^-1), refilled alongside it — feeds the relief-shading term in paintSea()
-const gradLat = new Float32Array(360 * 180), gradLon = new Float32Array(360 * 180);
+
 let etaAt = -Infinity;
 let lastFrame = 0, dirty = true;
 
@@ -170,27 +148,7 @@ function kmBetween(lat1, lon1, lat2, lon2) {
 }
 
 /* --- COLOUR ------------------------------------------------------------ */
-function oklchToRgb(L, C, hDeg) {
-  const h = hDeg * D2R, a = C * Math.cos(h), b = C * Math.sin(h);
-  const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
-  const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
-  const s_ = L - 0.0894841775 * a - 1.2914855480 * b;
-  const l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
-  const r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
-  const g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
-  const bb = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
-  const enc = x => { x = clamp(x, 0, 1); return Math.round(255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055)); };
-  return [enc(r), enc(g), enc(bb)];
-}
-function makeLut(C, h) {            // 256 luminance steps → rgb bytes
-  const lut = new Uint8ClampedArray(256 * 3);
-  for (let i = 0; i < 256; i++) { const [r, g, b] = oklchToRgb(i / 255, C, h); lut[i * 3] = r; lut[i * 3 + 1] = g; lut[i * 3 + 2] = b; }
-  return lut;
-}
-const LUT_SEA  = makeLut(0.080, 235);   // the sea hue (palette: deep clear water)
-const LUT_LAND = makeLut(0.020, 260);   // derived: +25°, low chroma
-const LUT_WARM = makeLut(0.060, 70);    // the terminator's warm edge
-const BG = oklchToRgb(0.13, 0.02, 250);
+
 // η (m) → sea luminance, precomputed at 1 cm from −8 m to +8 m
 const ETA_LUT = new Float32Array(1601);
 for (let i = 0; i <= 1600; i++) { const e = (i - 800) / 100; ETA_LUT[i] = SEA_L0 + SEA_LA * Math.tanh(Math.sign(e) * Math.pow(Math.abs(e) / 0.6, 0.65)); }
@@ -248,6 +206,8 @@ async function loadCoast() {
   } catch (_) { loadCoast.busy = false; }
 }
 async function loadField() {
+  fieldStatus='pending';
+  atlasMode(layer);
   try {
     const meta = await (await fetch('data/tide-field.json')).json();
     const ab = await (await fetch('data/' + meta.file)).arrayBuffer();
@@ -264,8 +224,9 @@ async function loadField() {
       ampC.push(C); ampS.push(S);
     }
     field = { names, ampC, ampS, N, nlon, nlat, lon0: meta.lon0, lat0: meta.lat0 };
-    etaAt = -Infinity; dirty = true;
-  } catch (_) { /* the globe still runs: flat sea, real light */ }
+    etaAt=-Infinity;fieldStatus='ready';
+  } catch (_) { fieldStatus='failed'; }
+  atlasMode(layer);
 }
 async function loadStations() {
   if (stations) return stations;
@@ -286,20 +247,6 @@ function computeField(t) {
     const C = field.ampC[c], S = field.ampS[c];
     for (let k = 0; k < field.N; k++) eta[k] += C[k] * fc + S[k] * fs;
   }
-  // Spatial gradient of eta (central differences, deg^-1): wraps in longitude,
-  // one-sided at the poles. Feeds paintSea's relief-shading term — a real
-  // slope of the actual tide data, not a decorative texture. Cheap: one pass
-  // over the same 64,800-cell grid, once per simulated minute, not per pixel.
-  const nlon = field.nlon, nlat = field.nlat;
-  for (let j = 0; j < nlat; j++) {
-    const jN = Math.min(j + 1, nlat - 1), jS = Math.max(j - 1, 0), latSpan = (jN - jS) || 1;
-    const row = j * nlon, rowN = jN * nlon, rowS = jS * nlon;
-    for (let i = 0; i < nlon; i++) {
-      const iE = (i + 1) % nlon, iW = (i - 1 + nlon) % nlon;
-      gradLon[row + i] = (eta[row + iE] - eta[row + iW]) / 2;
-      gradLat[row + i] = (eta[rowN + i] - eta[rowS + i]) / latSpan;
-    }
-  }
 }
 // bilinear sample of η at (lat, lon) degrees
 function sampleEta(lat, lon) {
@@ -310,22 +257,6 @@ function sampleEta(lat, lon) {
   const j0 = Math.floor(v), j1 = Math.min(j0 + 1, nlat - 1), fv = v - j0;
   const a = eta[j0 * nlon + i0], b = eta[j0 * nlon + i1], c = eta[j1 * nlon + i0], d = eta[j1 * nlon + i1];
   return (a + (b - a) * fu) * (1 - fv) + (c + (d - c) * fu) * fv;
-}
-// bilinear sample of the eta gradient at (lat, lon) — same indexing as
-// sampleEta, kept as its own function rather than folded together so
-// callers that don't need the gradient (most of them) pay nothing for it.
-function sampleGrad(lat, lon) {
-  const nlon = field.nlon, nlat = field.nlat;
-  let u = lon - field.lon0; u -= Math.floor(u / 360) * 360;
-  let v = clamp(lat - field.lat0, 0, nlat - 1.0001);
-  const i0 = Math.floor(u) % nlon, i1 = (i0 + 1) % nlon, fu = u - Math.floor(u);
-  const j0 = Math.floor(v), j1 = Math.min(j0 + 1, nlat - 1), fv = v - j0;
-  const r0 = j0 * nlon, r1 = j1 * nlon;
-  const loA = gradLon[r0 + i0], loB = gradLon[r0 + i1], loC = gradLon[r1 + i0], loD = gradLon[r1 + i1];
-  const laA = gradLat[r0 + i0], laB = gradLat[r0 + i1], laC = gradLat[r1 + i0], laD = gradLat[r1 + i1];
-  const gLon = (loA + (loB - loA) * fu) * (1 - fv) + (loC + (loD - loC) * fu) * fv;
-  const gLat = (laA + (laB - laA) * fu) * (1 - fv) + (laC + (laD - laC) * fu) * fv;
-  return [gLat, gLon];
 }
 
 /* --- CAMERA ------------------------------------------------------------ */
@@ -344,7 +275,10 @@ function cameraTarget() {
 }
 function stepCamera(dtMs) {
   const tg = cameraTarget();
-  if (REDUCED && !view.fly) { cam.lat = tg.lat; cam.lon = tg.lon; cam.zoom = tg.zoom; return; }
+  if (REDUCED) {
+    if(cam.lat!==tg.lat||cam.lon!==tg.lon||cam.zoom!==tg.zoom)dirty=true;
+    cam.lat=tg.lat;cam.lon=tg.lon;cam.zoom=tg.zoom;view.fly=0;return;
+  }
   const tau = view.fly ? 650 : 220;
   const k = 1 - Math.exp(-dtMs / tau);
   cam.lat += (tg.lat - cam.lat) * k;
@@ -359,11 +293,8 @@ function flyToPlace() {
   loadCoast(); dirty = true;
 }
 function backToMoon() {
-  if (view.mode === 'place') {
-    view.mode = 'moon'; view.off = { lat: cam.lat - sub.lat, lon: wrapLon(cam.lon - sub.lon) };
-  }
-  view.ease = { t0: performance.now(), lat: view.off.lat, lon: view.off.lon };
-  view.zoom = 1; view.fly = 1; dirty = true;
+  view.mode='moon';view.off={lat:0,lon:0};view.ease=null;
+  view.zoom=1;view.fly=1;dirty=true;
   track('moon');
 }
 
@@ -472,17 +403,8 @@ function paintSea() {
   const bR = R * bs, bcx = cx * bs, bcy = cy * bs;
   const x0 = Math.max(0, Math.floor(bcx - bR - 2)), x1 = Math.min(bw, Math.ceil(bcx + bR + 2));
   const y0 = Math.max(0, Math.floor(bcy - bR - 2)), y1 = Math.min(bh, Math.ceil(bcy + bR + 2));
-  const [sx, sy, sz] = sunCam, [mx, my, mz] = moonCam;
-  const moonLift = 0.05 * moonI.frac;
-  // raking-light relief term (docs/tide-visibility-research.md §2): the real
-  // slope of the tide field, dotted against the direction of increasing
-  // sunlight — a closed form of "which way does the light come from here,"
-  // so it peaks at the terminator and vanishes at local noon/midnight for
-  // free, with no per-pixel trig beyond sin/cos of one angle.
-  const sinSunLat = Math.sin(sunPt.lat * D2R), cosSunLat = Math.cos(sunPt.lat * D2R), sunLon = sunPt.lon;
-  const edge = 1.3 / bR, haveField = !!field;
-  // fill the background everywhere first
-  for (let i = 0; i < d.length; i += 4) { d[i] = BG[0]; d[i + 1] = BG[1]; d[i + 2] = BG[2]; d[i + 3] = 255; }
+  const [sx, sy, sz] = sunCam;
+  const edge=1.3/bR, haveField=!!field, sunny=layer==='sun';
   for (let py = y0; py < y1; py++) {
     const Y = (bcy - (py + 0.5)) / bR;
     for (let px = x0; px < x1; px++) {
@@ -502,74 +424,221 @@ function paintSea() {
       if (landMask) {
         const fy = clamp((90 - lat) / 180 * MH - 0.5, 0, MH - 1.001), fx = (lon + 180) / 360 * MW - 0.5;
         const y0 = fy | 0, y1 = Math.min(y0 + 1, MH - 1), ty = fy - y0;
-        const x0 = ((fx | 0) % MW + MW) % MW, x1 = (x0 + 1) % MW, tx = fx - Math.floor(fx);
+        const x0 = (Math.floor(fx) + MW) % MW, x1 = (x0 + 1) % MW, tx = fx - Math.floor(fx);
         const r0 = y0 * MW, r1 = y1 * MW;
         landF = (landMask[r0 + x0] * (1 - tx) + landMask[r0 + x1] * tx) * (1 - ty) + (landMask[r1 + x0] * (1 - tx) + landMask[r1 + x1] * tx) * ty;
       }
-      const isLand = landF >= 0.5;
-      const dSun = X * sx + Y * sy + Z * sz;
-      const dMoon = X * mx + Y * my + Z * mz;
-      const day = smooth(-0.12, 0.22, dSun);
-      let L;
-      if (isLand) {
-        L = 0.13 + 0.17 * day;
-      } else {
-        const e = haveField ? sampleEta(lat, lon) : 0;
-        const ei = clamp(Math.round(e * 100) + 800, 0, 1600);
-        L = ETA_LUT[ei] * (0.38 + 0.62 * day);     // night keeps the tide readable
-        if (haveField) {
-          const cp = Math.sqrt(Math.max(0, 1 - sp * sp));
-          const dlon = (lon - sunLon) * D2R, sdl = Math.sin(dlon), cdl = Math.cos(dlon);
-          const dSunLat = cp * sinSunLat - sp * cosSunLat * cdl;   // ∂(sun altitude term)/∂lat
-          const dSunLon = -cp * cosSunLat * sdl;                   // ∂(sun altitude term)/∂lon
-          const [gLat, gLon] = sampleGrad(lat, lon);
-          L += clamp((gLat * dSunLat + gLon * dSunLon) * RELIEF_GAIN, -REL_CLAMP, REL_CLAMP);
-        }
-      }
-      L += moonLift * Math.max(0, dMoon);
-      L *= 0.82 + 0.18 * Z;                       // quiet limb darkening
-      const li = clamp(Math.round(L * 255), 0, 255) * 3;
-      const lut = isLand ? LUT_LAND : LUT_SEA;
-      let r = lut[li], g = lut[li + 1], b = lut[li + 2];
-      if (landF > 0.02 && landF < 0.98) {                       // the coast: mix the other side in
-        const o = isLand ? LUT_SEA : LUT_LAND, w = isLand ? 1 - landF : landF;
-        r += (o[li] - r) * w; g += (o[li + 1] - g) * w; b += (o[li + 2] - b) * w;
-      }
-      // the warm edge of the terminator, day side
-      const wd = (dSun - 0.05) / 0.11, w = 0.30 * Math.exp(-wd * wd) * (isLand ? 0.5 : 1) * Z;   // fades at the limb: never a ring
-      if (w > 0.02) { r += (LUT_WARM[li] - r) * w; g += (LUT_WARM[li + 1] - g) * w; b += (LUT_WARM[li + 2] - b) * w; }
-      if (aEdge < 1) { r = lerp(BG[0], r, aEdge); g = lerp(BG[1], g, aEdge); b = lerp(BG[2], b, aEdge); }
-      d[idx] = r; d[idx + 1] = g; d[idx + 2] = b;
+      const sun=X*sx+Y*sy+Z*sz;
+      const lit=sunny?smooth(-.09,.12,sun):1;
+      const shade=.82+.18*Z;
+      const m=(!sunny&&haveField&&landF<1)?sampleEta(lat,lon):0;
+      const i=clamp(Math.round(m*100)+800,0,1600)*3;
+      const ice=smooth(64,77,Math.abs(lat));
+      const leaf=clamp((lat+35)/90,0,1);
+      const red=lerp(atlasSea[i],lerp(110+55*leaf,241,ice),landF);
+      const green=lerp(atlasSea[i+1],lerp(198+21*leaf,245,ice),landF);
+      const blue=lerp(atlasSea[i+2],lerp(128+5*leaf,219,ice),landF);
+      const dusk=sunny?Math.max(0,1-Math.abs(sun-.02)*10):0;
+      d[idx]=lerp(15+landF*36,red*shade,lit)+dusk*60;
+      d[idx+1]=lerp(49+landF*51,green*shade,lit)+dusk*24;
+      d[idx+2]=lerp(98+landF*12,blue*shade,lit);
+      d[idx+3]=255*aEdge;
     }
   }
   bctx.putImageData(img, 0, 0);
 }
 
-function paintCoast() {
-  if (!geo50 || cam.zoom < 2 || currentGeo() !== geo50) return;
-  const a = clamp((cam.zoom - 2) / 2.5, 0, 1) * 0.55;
-  ctx.save(); ctx.globalAlpha = a; ctx.strokeStyle = 'rgb(243,238,228)'; ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (const p of projected) {
-    const pts = p.pts, zs = p.zs; let pen = false;
-    for (let i = 0; i < p.n; i++) {
-      if (zs[i] <= 0.02) { pen = false; continue; }
-      const sx = cx + R * pts[i * 2], sy = cy - R * pts[i * 2 + 1];
-      if (sx < -50 || sy < -50 || sx > W + 50 || sy > Hh + 50) { pen = false; continue; }
-      if (!pen) { ctx.moveTo(sx, sy); pen = true; } else ctx.lineTo(sx, sy);
+// Globe explorer. Keep a fixed tide scale as the camera rotates or the day changes.
+// Daylight is a separate presentation of the same geometry.
+let layer = 'tides', fieldStatus='loading', portsVisible=true;
+const ports = [
+  ['Atlantic City',39.3567,-74.4181,'America/New_York','US'],
+  ['Lisbon',38.69,-9.145,'Europe/Lisbon','PT'],
+  ['Cape Town',-33.903,18.425,'Africa/Johannesburg','ZA'],
+  ['Rio',-22.906,-43.167,'America/Sao_Paulo','BR'],
+  ['San Francisco',37.8063,-122.4659,'America/Los_Angeles','US'],
+  ['Reykjavík',64.15,-21.94,'Atlantic/Reykjavik','IS'],
+  ['Sydney',-33.856,151.216,'Australia/Sydney','AU'],
+  ['Tokyo',35.64,139.78,'Asia/Tokyo','JP'],
+  ['Honolulu',21.307,-157.867,'Pacific/Honolulu','US'],
+  ['Mumbai',18.94,72.84,'Asia/Kolkata','IN'],
+  ['Singapore',1.266,103.85,'Asia/Singapore','SG'],
+  ['Auckland',-36.84,174.77,'Pacific/Auckland','NZ'],
+  ['Vancouver',49.29,-123.12,'America/Vancouver','CA'],
+  ['Lima',-12.135,-77.037,'America/Lima','PE'],
+  ['Dakar',14.68,-17.43,'Africa/Dakar','SN']
+];
+function atlasHome(snap=false){
+  view.mode='place';view.zoom=1;view.ease=null;view.fly=1;
+  view.pan=state.located&&Number.isFinite(state.coastLat)&&Number.isFinite(state.coastLon)?{lat:state.coastLat,lon:state.coastLon}:{lat:19,lon:-39};
+  if(snap||REDUCED) Object.assign(cam,view.pan,{zoom:1});
+  dirty=true;
+}
+function atlasMode(next){
+  layer=next;
+  $('at-tides').setAttribute('aria-pressed',String(layer==='tides'));
+  $('at-sun').setAttribute('aria-pressed',String(layer==='sun'));
+  const label=layer==='sun'?'Night to daylight':field?'Lower to higher model tide':fieldStatus!=='failed'?'Loading tide model…':'Tide model unavailable';
+  $('at-scale').classList.toggle('sun',layer==='sun');
+  $('at-scale').textContent=label;
+  dirty=true;
+}
+function atlasSetup(){
+  for(let i=0;i<ports.length;i++){
+    const [name,lat,lon,tz,country]=ports[i];
+    $('at-p'+i).onclick=()=>{
+      cancelPick();
+      if(!el.about.hidden)showAbout(false);
+      if(textHidden)setTextHidden(false);
+      setMode('live');state.t=Date.now();clockAt=0;
+      enter({name,lat,lon,tz,country},'search');
+    };
+  }
+  $('at-tides').onclick=()=>atlasMode('tides');
+  $('at-sun').onclick=()=>atlasMode('sun');
+  $('at-plus').onclick=()=>zoomBy(1.52,cx,cy);
+  $('at-minus').onclick=()=>zoomBy(1/1.52,cx,cy);
+  $('at-home').onclick=()=>atlasHome();
+  $('at-close').onclick=()=>showLocate(false);
+  $('at-coasts').onclick=()=>{
+    portsVisible=!portsVisible;
+    $('at-coasts').setAttribute('aria-pressed',String(portsVisible));dirty=true;
+  };
+  $('at-my').onclick=()=>{if(state.located){flyToPlace();setTextHidden(false);}};
+  el.canvas.addEventListener('keydown',ev=>{
+    const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,1],ArrowDown:[0,-1]}[ev.key];
+    if(!d)return;
+    ev.preventDefault();atlasUnlock();
+    view.pan.lon=wrapLon(view.pan.lon+d[0]*12/view.zoom);
+    view.pan.lat=clamp(view.pan.lat+d[1]*12/view.zoom,-89,89);dirty=true;
+  });
+  atlasMode(layer);
+}
+function atlasUnlock(){
+  if(view.mode==='place')return;
+  view.mode='place';view.ease=null;view.fly=0;
+  view.pan={lat:cam.lat,lon:cam.lon};view.zoom=cam.zoom;
+}
+function atlasLayout(){
+  const phone=W<760, compact=Hh<=570;
+  const show=state.located&&!el.readout.hidden&&!textHidden;
+  const gutter=show&&!phone?Math.min(380,W*.36):0;
+  const top=compact?64:phone?(show?Math.min(316,Hh*.39):176):87;
+  const bottom=compact?(phone?108:84):phone?204:142;
+  const room=Math.max(112,Hh-top-bottom);
+  cx=(W+gutter)/2;
+  cy=top+room/2;
+  const base=Math.max(56,Math.min((W-gutter)*(phone ? .445 : .416),room*.489));
+  R=base*cam.zoom;
+}
+function atlasLabels(){
+  const show=state.located&&!el.readout.hidden&&!textHidden;
+  const focus=!!pendingPick||!el.locate.hidden||!el.about.hidden;
+  const maxY=Hh-(Hh<=570?105:W<760?205:148);
+  const used=[],phoneSpace=W<760&&Hh>570;
+  for(let i=0;i<ports.length;i++){
+    const [,lat,lon]=ports[i],pin=$('at-p'+i);
+    const [x,y,z]=project(lat,lon),px=cx+x*R,py=cy-y*R;
+    const visible=portsVisible&&!focus&&z>.31&&px>60&&px<W-60&&py>(phoneSpace?212:114)&&py<maxY&&
+      !(show&&(W<760?py<283:px<420))&&!(px>W-130&&py>Hh*.31&&(!phoneSpace||show))&&
+      (!state.located||kmBetween(state.coastLat,state.coastLon,lat,lon)>75)&&
+      !used.some(pos=>Math.abs(pos[0]-px)<115&&Math.abs(pos[1]-py)<57);
+    pin.hidden=!visible;
+    if(visible){
+      used.push([px,py]);
+      pin.style.transform='translate3d('+Math.round(px)+'px,'+Math.round(py)+'px,0) translate(-50%,-100%)';
     }
   }
-  ctx.stroke(); ctx.restore();
+  $('at-help').hidden=show||focus;
+  $('at-my').hidden=el.btnHide.hidden=el.btnListen.hidden=!state.located;
+  $('at-tools').hidden=focus;
+  $('at-legend').hidden=focus;
+  $('at-phase').textContent=Math.round(moonI.frac*100)+'%';
+  el.moon.setAttribute('aria-pressed',String(view.mode==='moon'));
 }
+// A hand-printed ocean palette. Negative and positive excursions share
+// the harmonic engine's monotonic compression, symmetric about zero.
+const atlasSea=new Uint8ClampedArray(1601*3);
+for(let i=0;i<1601;i++){
+  const t=(ETA_LUT[i]-SEA_L0)/SEA_LA;
+  const end=t<0?[19,69,151]:[103,232,215];
+  [5,152,191].forEach((v,c)=>atlasSea[3*i+c]=lerp(v,end[c],Math.abs(t)));
+}
+function atlasSky(){
+  const sky=ctx.createRadialGradient(W*.44,Hh*.52,0,W*.46,Hh*.48,Math.max(W*.78,Hh*.89));
+  sky.addColorStop(0,'#174d71');sky.addColorStop(.6,'#0b3055');sky.addColorStop(1,'#071c3a');
+  ctx.fillStyle=sky;ctx.fillRect(0,0,W,Hh);
+  let seed=2611;
+  const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+  ctx.save();
+  for(let i=0;i<Math.min(W*Hh/4800,360);i++){
+    const x=random()*W,y=random()*Hh,k=random();
+    const size=k>.936?3+4*random():.6+random()*1.2;
+    ctx.fillStyle=i%4?'#bee9fc':'#ffda83';ctx.globalAlpha=k>.936 ? .87 : random()*.55+.16;
+    if(Math.hypot(x-cx,y-cy)<R+12)continue;
+    ctx.beginPath();
+    if(k>.936){
+      ctx.moveTo(x,y-size*1.4);
+      for(let j=1;j<=4;j++)ctx.quadraticCurveTo(x,y,x+Math.sin(j*Math.PI/2)*size,y-Math.cos(j*Math.PI/2)*size*1.4);
+    }else ctx.arc(x,y,size,0,Math.PI*2);
+    ctx.fill();
+  }
+  ctx.restore();
+  if(cam.zoom>1.15)return;
+  ctx.save();ctx.globalAlpha=.28;ctx.lineWidth=1.1;ctx.strokeStyle='#bcefff';
+  ctx.setLineDash([4,8]);ctx.beginPath();ctx.ellipse(cx,cy,R*1.36,R*.53,-.37,0,Math.PI*2);ctx.stroke();
+  ctx.restore();
+}
+function atlasRim(){
+  ctx.save();
+  ctx.beginPath();ctx.arc(cx,cy,R,0,Math.PI*2);
+  ctx.strokeStyle='#163e60';ctx.lineWidth=7;ctx.stroke();
+  ctx.strokeStyle='#a5eeeb';ctx.lineWidth=2.4;ctx.stroke();
+  ctx.restore();
+}
+function atlasCoasts(){
+  ctx.save();ctx.beginPath();ctx.lineJoin='round';ctx.lineCap='round';
+  for (const p of projected){
+    let pen=false;
+    for(let i=0;i<p.n;i++){
+      if(p.zs[i]<.045){pen=false;continue;}
+      const x=cx+R*p.pts[i*2],y=cy-R*p.pts[i*2+1];
+      if(pen)ctx.lineTo(x,y);else ctx.moveTo(x,y);
+      pen=true;
+    }
+  }
+  ctx.strokeStyle='rgba(0,70,102,.38)';ctx.lineWidth=cam.zoom>2?3:2.3;ctx.stroke();
+  ctx.strokeStyle=layer==='sun'?'rgba(255,239,180,.64)':'rgba(255,247,195,.94)';
+  ctx.lineWidth=cam.zoom>2?1.65:1.18;ctx.stroke();
+  ctx.restore();
+}
+function atlasWaves(){
+  if(cam.zoom>2.2||layer!=='tides'||!landMask)return;
+  ctx.save();ctx.strokeStyle='rgba(255,255,246,.58)';ctx.lineWidth=1.45;ctx.lineCap='round';
+  ctx.beginPath();
+  for(let i=0;i<128;i++){
+    const lat=74-(i%13)*12+4*Math.sin(i*11.07),lon=wrapLon(i*137.50776);
+    const [x,y,z]=project(lat,lon);
+    if(z<.39)continue;
+    const u=Math.floor((lon+180)*MW/360),v=Math.floor((90-lat)*MH/180);
+    if(landMask[v*MW+u]||landMask[v*MW+u+16]||landMask[v*MW+u-16])continue;
+    const a=cx+R*x,b=cy-R*y,k=(R<195?2.7:4)*z;
+    ctx.moveTo(a-2*k,b);ctx.quadraticCurveTo(a-k,b+k*.78,a,b);ctx.quadraticCurveTo(a+k,b+k*.78,a+2*k,b);
+  }
+  ctx.stroke();ctx.restore();
+}
+
 function paintPlace() {
   if (!state.located) return;
   const [x, y, z] = project(state.coastLat, state.coastLon);
   if (z <= 0.01) return;
   const sx = cx + R * x, sy = cy - R * y;
-  ctx.save(); ctx.strokeStyle = 'rgba(243,238,228,0.9)'; ctx.fillStyle = 'rgba(243,238,228,0.9)'; ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.arc(sx, sy, 6, 0, Math.PI * 2); ctx.stroke();
-  ctx.beginPath(); ctx.arc(sx, sy, 1.4, 0, Math.PI * 2); ctx.fill();
-  ctx.restore();
+  ctx.save();
+  ctx.beginPath();ctx.moveTo(sx,sy);ctx.lineTo(sx,sy-30);
+  ctx.lineWidth=3;ctx.strokeStyle='#103250';ctx.stroke();
+  ctx.beginPath();ctx.moveTo(sx,sy-31);ctx.lineTo(sx+23,sy-24);ctx.lineTo(sx,sy-17);
+  ctx.closePath();ctx.fillStyle='#ff5935';ctx.fill();ctx.strokeStyle='#fff8e5';ctx.lineWidth=2;ctx.stroke();
+  ctx.beginPath();ctx.arc(sx,sy,5,0,Math.PI*2);ctx.fill();ctx.stroke();ctx.restore();
 }
 // The pending pick (docs/tide-tap-select-research.md): a lighter, dashed
 // ring — deliberately distinct from paintPlace()'s committed marker above —
@@ -591,7 +660,7 @@ function paintPick() {
   ctx.fillStyle = 'rgba(243,238,228,0.85)';
   ctx.beginPath(); ctx.arc(px, py, 2, 0, Math.PI * 2); ctx.fill();
   const cw = el.pick.offsetWidth || 220, ch = el.pick.offsetHeight || 70;
-  const m = 14, topLimit = 14;
+  const m=14,topLimit=Hh<=570?70:W<760?116:80;
   const bottomLimit = (el.controls.hidden ? Hh : el.controls.getBoundingClientRect().top) - m;
   const lx = clamp(px + 18, m, Math.max(m, W - cw - m));
   const ly = clamp(py + 16, topLimit, Math.max(topLimit, bottomLimit - ch));
@@ -600,79 +669,12 @@ function paintPick() {
   ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(tx, ty); ctx.stroke();
   ctx.restore();
 }
-// The moon is a tracked object, not fixed chrome (docs/tide-visibility-research.md
-// §3, built 2026-09-16): its screen position comes from moonCam — the same
-// vector already driving the moonlight-lift term — projected to just
-// outside the globe's rim in whatever direction the moon actually is from
-// the current camera, and clamped inside the safe viewport margins like an
-// off-screen/edge indicator. Drag away from the moon's view and it visibly
-// swings toward the edge; release, and it eases back to centre with the
-// camera — the causal link is demonstrated by the motion, not asserted by
-// a caption. Works identically whether the camera is following the moon
-// or is zoomed to a place, since moonCam is computed the same way in both.
-function moonMarkerPos() {
-  const [mx, my, mz] = moonCam;
-  const mag = Math.hypot(mx, my);
-  const dirx = mag > 1e-4 ? mx / mag : 0, diry = mag > 1e-4 ? my / mag : 1;   // home: straight up
-  const orbitR = R * 1.18 + 26;
-  let x = cx + dirx * orbitR, y = cy - diry * orbitR;
-  const m = 26;                                    // half the 44px target + a couple px
-  const bottomLimit = (el.controls.hidden ? Hh : el.controls.getBoundingClientRect().top) - m - 4;
-  x = clamp(x, m, W - m);
-  y = clamp(y, m, Math.max(m, bottomLimit));
-  // the marker sits above the readout in z-index (it's a real hit target,
-  // not just a drawing) — never let it land on the readout's text, or its
-  // 44px target would steal taps meant for the curve/turns underneath.
-  // Check feasibility before picking a direction to push, not after —
-  // picking blind and re-clamping can undo the push right back into the
-  // collision it was meant to escape.
-  if (!el.readout.hidden) {
-    const rr = el.readout.getBoundingClientRect();
-    if (x > rr.left - m && x < rr.right + m && y > rr.top - m && y < rr.bottom + m) {
-      const downY = rr.bottom + m, rightX = rr.right + m;
-      const canDown = downY <= bottomLimit, canRight = rightX <= W - m;
-      if (canDown && (!canRight || (downY - y) <= (rightX - x))) y = downY;
-      else if (canRight) x = rightX;
-      else y = bottomLimit;             // neither escape fits: settle at the floor, clear of the text above
-      x = clamp(x, m, W - m);
-      y = clamp(y, m, Math.max(m, bottomLimit));
-    }
-  }
-  const alpha = 0.12 + 0.88 * smooth(-0.15, 0.15, mz);   // fades toward a faint ghost, never vanishes outright
-  return { x, y, alpha };
-}
-function positionMoonButton(mm) {
-  el.moon.style.left = (mm.x - 22) + 'px';
-  el.moon.style.top = (mm.y - 22) + 'px';
-  el.moon.style.transform = 'none';
-}
-// A faint hairline from the marker to the sub-lunar point on the globe —
-// only while the sub-lunar point is actually visible and the two aren't
-// already coincident (the default, undragged view), so it confirms the
-// relationship rather than restating it.
-function paintMoonLine(mm) {
-  const [X, Y, Z] = project(sub.lat, sub.lon);
-  if (Z <= 0.02) return;
-  const px = cx + R * X, py = cy - R * Y;
-  if (Math.hypot(mm.x - px, mm.y - py) < 30) return;
-  ctx.save();
-  ctx.globalAlpha = 0.20 * mm.alpha;
-  ctx.strokeStyle = 'rgb(243,238,228)';
-  ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.moveTo(mm.x, mm.y); ctx.lineTo(px, py); ctx.stroke();
-  ctx.restore();
-}
-function paintMoon(mm) {
-  const { x, y, alpha } = mm; const r = 10;
-  const P = moonI.phase, waxing = P < 180, rx = Math.abs(Math.cos(P * D2R)) * r, bulgeOut = Math.cos(P * D2R) > 0;
-  ctx.save(); ctx.globalAlpha = alpha; ctx.translate(x, y); if (!waxing) ctx.scale(-1, 1);
-  ctx.fillStyle = 'rgba(243,238,228,0.16)'; ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = 'rgba(243,238,228,0.92)';
-  ctx.beginPath();
-  ctx.arc(0, 0, r, -Math.PI / 2, Math.PI / 2, false);            // lit limb (right)
-  ctx.ellipse(0, 0, Math.max(rx, 0.01), r, 0, Math.PI / 2, -Math.PI / 2, bulgeOut);
-  ctx.closePath(); ctx.fill();
-  ctx.restore();
+// The Moon control follows the physical phase even when viewing a fixed coast.
+function updateMoonBadge(){
+  const P=moonI.phase, rx=Math.max(.01,14*Math.abs(Math.cos(P*D2R)));
+  const sweep=Math.cos(P*D2R)>0?0:1;
+  $('at-lit').setAttribute('d','M16 2A14 14 0 0 1 16 30A'+rx+' 14 0 0 '+sweep+' 16 2Z');
+  $('at-lit').setAttribute('transform',P<180?'':'translate(32 0) scale(-1 1)');
 }
 let grainPat = null;
 function bakeGrain() {
@@ -692,64 +694,26 @@ function paintGrain() {
   ctx.save(); ctx.globalAlpha = 0.05; ctx.globalCompositeOperation = 'overlay';
   ctx.fillStyle = grainPat; ctx.fillRect(0, 0, W, Hh); ctx.restore();
 }
-// a soft darkening under the readout so type keeps 4.5:1 over high water
-function paintScrim() {
-  if (el.readout.hidden || textHidden) return;
-  const rect = el.readout.getBoundingClientRect();
-  const g = ctx.createRadialGradient(rect.left + rect.width * 0.35, rect.top + rect.height * 0.4, 10,
-                                     rect.left + rect.width * 0.35, rect.top + rect.height * 0.4, Math.max(rect.width, rect.height) * 1.1);
-  g.addColorStop(0, 'rgba(5,9,18,0.55)'); g.addColorStop(1, 'rgba(5,9,18,0)');
-  ctx.save(); ctx.fillStyle = g; ctx.fillRect(0, 0, W, Hh); ctx.restore();
-}
 
-function layout() {
-  const rr = el.readout.hidden ? null : el.readout.getBoundingClientRect();
-  const base = 0.40 * Math.min(W, Hh);
-  R = base * cam.zoom;
-  cx = W / 2; cy = Hh * 0.53;
-  if (!el.locate.hidden && W < 640 && cam.zoom < 1.6) {   // the prompt is open: globe up top
-    const lr = el.locate.getBoundingClientRect();
-    const r2 = Math.min(0.42 * W, (lr.top - 40) / 2);
-    if (r2 > 60) { R = r2 * cam.zoom; cy = 40 + r2; }
-  } else if (rr && cam.zoom < 1.6) {
-    if (W < 640) {
-      if (el.roDetail.hidden) {                       // phones: globe below the readout
-        const top = rr.bottom + 8, bottom = Hh - 90;
-        const r2 = Math.min(0.42 * W, (bottom - top) / 2);
-        if (r2 > 60) { R = r2 * cam.zoom; cy = top + r2; }
-      }
-      // Detail open: there isn't room below a full-length readout on a
-      // phone, so don't fight it for space — leave the globe at its
-      // default centred size and let the (translucent, scrim-backed)
-      // panel sit over it, the same way #about and #locate already do.
-    } else if (cx - R < rr.right + 12) {
-      cx = Math.min(rr.right + 12 + R, W - R - 12);
-    }
-  }
-}
 function paint() {
   if (!bw || !bh || !W || !Hh) { resize(); if (!bw || !bh) return; }
-  layout(); frameConstants();
+  atlasLayout(); frameConstants();
   // buffer resolution follows the globe's on-screen area (~160k px in the pass)
-  const want = clamp(Math.sqrt(90000 / Math.max(1, Math.min(Math.PI * R * R, W * Hh))), 0.25, 1);
+  const want = clamp(Math.sqrt((drag||state.mode==='play'||view.fly?115000:285000) / Math.max(1, Math.min(Math.PI * R * R, W * Hh))), 0.25, 1);
   if (Math.abs(want - bs) > 0.08) { bs = want; bw = Math.ceil(W * bs); bh = Math.ceil(Hh * bs); buf.width = bw; buf.height = bh; paint.sig = null; }
   // rings are projected only for the coast hairline (zoomed in), and only
   // when the camera has moved
-  if (cam.zoom >= 2 && geo50) {
-    const sig = [cam.lat.toFixed(3), cam.lon.toFixed(3), cam.zoom.toFixed(3), cx | 0, cy | 0].join(',');
+  if (currentGeo()) {
+    const sig = [cam.lat.toFixed(3), cam.lon.toFixed(3), cam.zoom.toFixed(3), cx | 0, cy | 0, currentGeo()===geo50].join(',');
     if (sig !== paint.sig) { projectRings(); paint.sig = sig; }
   }
   paintSea();
-  ctx.fillStyle = `rgb(${BG[0]},${BG[1]},${BG[2]})`; ctx.fillRect(0, 0, W, Hh);
-  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(buf, 0, 0, bw, bh, 0, 0, W, Hh);
-  paintCoast(); paintPlace(); paintPick(); paintScrim(); paintGrain();
-  const mm = moonMarkerPos();
-  positionMoonButton(mm);
-  paintMoonLine(mm);
-  paintMoon(mm);
+  atlasSky();
+  ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+  ctx.drawImage(buf,0,0,bw,bh,0,0,W,Hh);
+  atlasCoasts();atlasWaves();atlasRim();paintGrain();paintPlace();paintPick();
+  atlasLabels();updateMoonBadge();
 }
-
 /* --- CANVAS SIZING ----------------------------------------------------- */
 function resize() {
   dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -776,7 +740,7 @@ function setMode(mode) {
   state.mode = mode;
   el.btnPlay.textContent = mode === 'play' ? 'Pause' : 'Play';
   el.btnPlay.setAttribute('aria-pressed', mode === 'play' ? 'true' : 'false');
-  if (mode === 'play') state.playFrom = state.t;
+  if(mode==='play')state.playFrom=state.t>=scrubRange().b-60000?state.now0:state.t;
   dirty = true;
 }
 function stepTime(dtMs) {
@@ -808,7 +772,10 @@ function updateClock() {
   clockAt = state.t;
   const live = state.mode === 'live';
   el.clock.textContent = live ? 'now · ' + fmt('time', state.tz).format(new Date(state.t)) : fmt('clock', state.tz).format(new Date(state.t));
+  if(state.tz==='UTC')el.clock.textContent+=' UTC';
   el.clock.classList.toggle('now', live);
+  el.scrub.setAttribute('aria-valuetext',el.clock.textContent);
+  el.btnNow.setAttribute('aria-pressed',String(live));
   setScrubFromT();
 }
 
@@ -936,9 +903,12 @@ function attachExtras(series, lat, lon, key) {
     });
   }
 }
+let placeVersion = 0;
 async function loadSeries() {
+  const version = placeVersion;
   const lat = state.coastLat, lon = state.coastLon;
   await loadStations();
+  if (version !== placeVersion) return;
   const st = nearestStation(lat, lon);
   // ':v2' bumps past any cached NOAA series from before mllwOffset existed
   // (unlike the model path, NOAA has no async step to backfill it lazily —
@@ -978,11 +948,14 @@ async function loadSeries() {
       const turns = H.extrema(vals, t0, step).map(x => ({ t: x.t, v: x.v, type: x.type }));
       series = { src: 'model', name: '', turns, pts: { t0, step, v: Array.from(vals) } };
     }
+    if (version !== placeVersion) return;
     state.series = series; cacheSet(key, series);
     attachExtras(series, lat, lon, key);
     track('series', { src: series.src, ok: 1 });
   } catch (_) {
-    state.series = cached ? cached.stale : null;
+    if (version !== placeVersion) return;
+    state.series = cached ? { ...cached.stale, expired: true } : null;
+    TidePlanner.fail();
     track('series', { ok: 0 });
   }
   updateReadout(true);
@@ -1343,7 +1316,7 @@ function updateReadout(force) {
     el.roSun.innerHTML = `Sun rises ${tt(sr.rise)} · sets ${tt(sr.set)}`;
   } catch (_) { el.roMoon.textContent = ''; el.roSun.textContent = ''; }
   if (s) {
-    el.roSrc.textContent = s.src === 'noaa' ? `Official NOAA prediction · ${s.name}` : 'Model estimate · Open-Meteo · heights about mean sea level';
+    el.roSrc.textContent = (s.expired ? 'Old cached forecast · ' : '') + (s.src === 'noaa' ? `Official NOAA prediction · ${s.name}` : 'Model estimate · Open-Meteo · heights about mean sea level');
     // phase 11 error note: the model path only, right on the source line
     // (not just tucked away in About) — the honesty about accuracy
     // belongs next to the numbers it qualifies.
@@ -1353,10 +1326,13 @@ function updateReadout(force) {
   if (!cc && s && s.src === 'noaa') cc = 'US';   // device location, no geocoded country — a nearby NOAA station is a fair stand-in
   const off = officialLink(cc) || 'your national tide tables';
   el.roHand.innerHTML = `Not for navigation or safety. Official: ${off}.`;
+  if(!s&&TidePlanner.failed)el.roState.textContent='Forecast unavailable. Try another coast.';
+  if(state.tz==='UTC')el.roHand.innerHTML='Times in UTC. '+el.roHand.innerHTML;
   el.roCompare.textContent = modelComparisonLine(t);
   renderWeek();
   renderDaylight();
   syncUnitControls();
+  TidePlanner.render();
   dirty = true;
 }
 
@@ -1494,7 +1470,7 @@ function renderDaylight() {
   } else {
     el.roDayLow.textContent = ''; el.roDayHigh.textContent = '';
   }
-  el.btnCalendar.hidden = !has;
+  el.btnCalendar.hidden = !has || !!state.series?.expired;
 }
 // .ics export: every turn in the next 14 days as a 0-minute event, plus
 // one span event per day whose civil-twilight window contains a low —
@@ -1612,6 +1588,7 @@ function showLocate(show) {
   el.locate.hidden = !show;
   el.controls.hidden = show;                      // one thing at the bottom edge at a time
   el.justLook.hidden = !(show && !state.located);
+  dirty=true;
   if (show) { el.input.value = ''; el.results.hidden = true; el.msg.hidden = true; el.input.focus(); }
 }
 function say(text) { el.msg.textContent = text; el.msg.hidden = !text; }
@@ -1663,22 +1640,27 @@ el.justLook.addEventListener('click', () => { showLocate(false); track('justlook
 el.btnWhere.addEventListener('click', () => showLocate(el.locate.hidden));
 
 async function enter(item, how) {
-  state.lat = item.lat; state.lon = item.lon; state.place = item.name; state.tz = item.tz || state.tz; state.country = item.country || '';
+  const version = ++placeVersion;
+  TidePlanner.switching(how);
+  state.airTemp = null; state.seaTemp = null;
+  clockAt=0;state.lat = item.lat; state.lon = item.lon; state.place = item.name; state.tz = item.tz || state.tz; state.country = item.country || '';
   state.located = true; state.series = null; weekOpen = false; twilightCache.clear();
+  state.coastLat=state.lat; state.coastLon=state.lon; state.inlandKm=0;
+  if (TidePlanner.active) updateReadout(true);
   await loadCoast();
+  if (version !== placeVersion) return;
   const nc = nearestCoast(state.lat, state.lon);
   state.inlandKm = nc.km;
   if (nc.km > INLAND_KM) { state.coastLat = nc.lat; state.coastLon = nc.lon; } else { state.coastLat = state.lat; state.coastLon = state.lon; }
-  rememberPlace();
+  if (how !== 'featured') rememberPlace();
   showLocate(false);
   el.readout.hidden = false; el.controls.hidden = false;
   updateReadout(true);
   flyToPlace();
   loadSeries();
   const cLat = state.coastLat, cLon = state.coastLon;
-  state.airTemp = null; state.seaTemp = null;
-  loadAirTemp(cLat, cLon).then(a => { if (state.coastLat === cLat && state.coastLon === cLon) { state.airTemp = a; updateReadout(true); } });
-  loadWaterTemp(cLat, cLon).then(a => { if (state.coastLat === cLat && state.coastLon === cLon) { state.seaTemp = a; updateReadout(true); } });
+  loadAirTemp(cLat, cLon).then(a => { if (version === placeVersion) { state.airTemp = a; updateReadout(true); } });
+  loadWaterTemp(cLat, cLon).then(a => { if (version === placeVersion) { state.seaTemp = a; updateReadout(true); } });
   track('enter', { how, inland: nc.km > INLAND_KM ? 1 : 0 });
 }
 
@@ -1728,7 +1710,7 @@ async function startPick(px, py) {
 }
 el.pickUse.addEventListener('click', () => {
   if (!pendingPick) return;
-  const item = { lat: pendingPick.lat, lon: pendingPick.lon, name: pendingPick.name || 'This coast', tz: state.tz, country: pendingPick.country };
+  const item = { lat: pendingPick.lat, lon: pendingPick.lon, name: pendingPick.name || 'Selected coast', tz: 'UTC', country: pendingPick.country };
   cancelPick();
   enter(item, 'pick');
 });
@@ -1758,6 +1740,7 @@ el.canvas.addEventListener('pointermove', e => {
   if (drag.pressTimer && Math.hypot(e.clientX - drag.downX, e.clientY - drag.downY) > LONGPRESS_SLOP) {
     clearTimeout(drag.pressTimer); drag.pressTimer = null;   // drifted too far to be a hold — it's a drag now
   }
+  if(drag.moved)atlasUnlock();
   const degPerPx = R2D / R;                              // radians per px at the centre
   const dLon = -dx * degPerPx / Math.max(0.2, Math.cos(cam.lat * D2R)), dLat = dy * degPerPx;
   if (view.mode === 'place') { view.pan.lat = clamp(view.pan.lat + dLat, -89, 89); view.pan.lon = wrapLon(view.pan.lon + dLon); }
@@ -1793,7 +1776,7 @@ function zoomBy(f, px, py) {
     view.mode = 'place'; view.pan = u || { lat: cam.lat, lon: cam.lon }; view.ease = null; loadCoast();
   }
   view.zoom = z;
-  if (z <= 1.02) backToMoon();
+  if(z<=1.02)view.zoom=1;
   dirty = true;
 }
 // pinch
@@ -1909,12 +1892,13 @@ function setTextHidden(hide) {
 el.btnHide.addEventListener('click', () => { setTextHidden(!textHidden); track('hide-text', { on: textHidden ? 1 : 0 }); });
 el.aboutClose.addEventListener('click', () => showAbout(false));
 window.addEventListener('keydown', e => {
+  if (TidePlanner.active) return;
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
   if (e.key === 'Escape') {
     if (pendingPick) cancelPick();
     else if (!el.about.hidden) showAbout(false);
     else if (!el.roDetail.hidden) setDetail(false);
-    else if (!el.locate.hidden && state.located) showLocate(false);
+    else if (!el.locate.hidden) showLocate(false);
     else backToMoon();
   }
   if (e.key === ' ' && e.target === document.body) { e.preventDefault(); el.btnPlay.click(); }
@@ -1933,6 +1917,12 @@ function frame(now) {
   if (now - lastFrame < 1000 / FPS_CAP) return;
   prevT = now;
   stepTime(dt);
+  if (TidePlanner.active) {
+    // Keep the tide clock current without rendering a second, invisible globe.
+    lastFrame = now;
+    updateReadout(false);
+    return;
+  }
   const astroT = state.t;
   sub = subPoint(A.Body.Moon, astroT); sunPt = subPoint(A.Body.Sun, astroT); moonI = moonInfo(astroT);
   stepCamera(now - lastFrame);
@@ -1950,9 +1940,11 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { di
 
 /* --- ENTRY ------------------------------------------------------------- */
 async function init() {
+  atlasSetup();
+  TidePlanner.start();
   resize();
   const saved = loadPlace();
-  if (!saved) showLocate(true);
+  // The planner has its own search field.
   el.moon.hidden = false;
   requestAnimationFrame(frame);              // paint() is already safe with no land/field/series loaded
   // phase 10 first paint: land (and, for a returning visitor, the place
@@ -1960,9 +1952,14 @@ async function init() {
   // the ~1.5 MB field competes for bandwidth — "it is the linger, not
   // the answer." paint() already draws a flat lit sphere the instant the
   // frame loop starts, above, so nothing here delays the first pixel.
-  await loadLand();
-  if (saved) await enter({ ...saved, name: saved.place }, 'saved');
-  loadField();
+  try { await loadLand(); } catch (_) { /* Search still works without the base map. */ }
+  // A direct globe link shouldn't start an unrelated featured-place request.
+  const openGlobe = new URLSearchParams(location.search).get('view') === 'globe';
+  if (!state.located && TidePlanner.active) {
+    if (saved) await enter({ ...saved, name: saved.place }, 'saved');
+    else if (!openGlobe) TidePlanner.initial();
+  }
+  if (openGlobe && TidePlanner.active) $('tp-explore').click();
   track('load', { saved: saved ? 1 : 0, reduced: REDUCED ? 1 : 0 });
 }
 init();

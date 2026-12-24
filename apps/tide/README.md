@@ -1,35 +1,24 @@
-# Tide
+# TideHere
 
-The moon moving the ocean, on a globe seen from the moon — and the next
-high and low water where you are. The camera sits at the point directly
-beneath the moon, so the tidal bulge faces you and the Earth turns under
-it; the world's sea rises and falls cell by cell from a real global tide
-model (EOT20), rendered as light on water rather than as a colour scale.
-Find your coast (device location or a search box) and the globe flies
-down to it; a readout gives the state in words ("Falling · low in 2 h
-10"), the next four turning points, today's range, springs or neaps, the
-moon's phase and rise/set, and the sun's. A hairline scrub runs from
-three days ago to fifteen days ahead; **Play** runs the globe at an hour a
-second so the wave can be watched chasing the moon. Tap the moon disc to
-return to its view. Where a NOAA station is within 15 km the numbers are
-official predictions, labelled by station; everywhere else they are a
-model estimate from Open-Meteo, labelled as such, with a hand-off line to
-the official tables for that coast. Inland places are told how far they
-are from the sea and shown the nearest coast.
+The main page combines a seven-day tide planner with a globe. It is static and has no build step. From the repository root, serve it locally with
 
-**Design direction:** Under the Moon + two borrows — see
-[`../../docs/tide-art-direction.md`](../../docs/tide-art-direction.md).
-One sea hue whose luminance carries the tide height; land as a matte
-silhouette derived from it; a soft terminator with a warm edge;
-moonlight as a faint lift on the near limb; the readout set as table
-rows under a hairline, never a card; Fraunces for words, Space Grotesk
-tabular numerals for numbers; a single film grain; nothing pulses.
+    python3 -m http.server 8090 --bind 127.0.0.1 --directory apps/tide
 
-**Status:** v1 live at `/tide/` (deployed 2026-09-13) — phases 0–5 of
-[`../../docs/tide-build-plan.md`](../../docs/tide-build-plan.md). See
-`../../PROJECT_STATE.md`. **Next:** `../../docs/tide-v2-plan.md` — the
-readout is thin for real users (no curve, no week, wrong datum for
-boaters); v2 fixes that, answer first, globe second.
+Open http://127.0.0.1:8090/ for the planner or http://127.0.0.1:8090/?view=globe for the globe. Run the offline interaction checks with Node 20 or newer.
+
+    node scripts/tide-test-planner.cjs
+
+## How the two views fit together
+
+- `planner.js` renders upcoming tides, a draggable chart, seven local dates, sunrise and sunset, upcoming daylight lows, and a shareable text summary. It loads before `tide.js`. Each view uses the same place, forecast, units and height reference.
+- With no saved place the planner features Atlantic City, NJ. The example coast uses the same live provider path as search results and is never saved automatically. A direct globe visit starts with the whole planet. The browser remembers up to three user-selected places.
+- `tide.js` handles place selection, forecasts, astronomy and the interactive canvas. A NOAA station within 15 km takes priority. Elsewhere the app labels Open-Meteo results as model estimates. Heights between NOAA high and low predictions are interpolated. The chart is for planning only. Check official local tables and advice for navigation and safety.
+- Explore globe loads the EOT20 field on demand. In Tides mode, color represents modeled tide relative to its mean. Day & night shows sunlight instead. The pin button toggles named coasts. The globe button resets zoom. Moon view follows the point under the Moon. Play advances one hour per second. A long press looks up a coast using BigDataCloud and previews the point before it is saved. Named ports include a time zone. Manually picked points use UTC.
+- `planner.css` and `atlas.css` style the planner and the globe respectively, alongside the original `tide.css`. The decorative lighthouse panorama in `shore.webp` is generated artwork. The forecast chart and globe are drawn in code.
+
+## Checks
+
+The test script uses the real bundled astronomy, harmonics and coast data with simulated time, browser controls and upstream responses. Before shipping, check rendering at phone and desktop widths, touch and keyboard input, location permission, provider availability, share sheets, an offline return, and the time-zone label near a daylight-saving transition.
 
 **Data shipped in `data/`:**
 - `tide-field.bin` + `tide-field.json` — EOT20 ocean tide (Hart-Davis

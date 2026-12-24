@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#0a1220">
+<meta name="theme-color" content="#ffffff">
+<link rel="preload" as="image" href="shore.webp">
 <meta name="app" content="tide">
 <!-- Search and sharing (2026-11-12). The tab title and description name what
      people type - "tide times", "next high tide" - because "Tide" alone
@@ -12,7 +13,7 @@
      The domain is written out in full here and in robots.txt, sitemap.xml and
      site.webmanifest; if it changes, change all four. -->
 <title>Tide times near me: next high &amp; low tide, anywhere — tidehere</title>
-<meta name="description" content="Tide times for any coast: the next high and low tide, today’s tide chart and the week ahead. Official NOAA predictions where there’s a station, a global model everywhere else. No ads, no tracking.">
+<meta name="description" content="Find the next high and low tides, explore a seven-day tide chart and check daylight lows. NOAA predictions near stations and model estimates elsewhere.">
 <link rel="canonical" href="https://tidehere.app/">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/icon-96.png" type="image/png" sizes="96x96">
@@ -24,7 +25,7 @@
 <meta property="og:site_name" content="tidehere">
 <meta property="og:locale" content="en_US">
 <meta property="og:title" content="Tide times, and the moon moving the ocean — tidehere">
-<meta property="og:description" content="The next high and low water where you are, on a globe seen from the moon. Free, no ads, and your place stays on your device.">
+<meta property="og:description" content="The next high and low water where you are, on a globe seen from the moon. Explore seven days of tides and share a day with friends.">
 <meta property="og:url" content="https://tidehere.app/">
 <meta property="og:image" content="https://tidehere.app/share.png">
 <meta property="og:image:width" content="1200">
@@ -42,12 +43,118 @@
 <link rel="preload" href="fonts/fraunces-latin-var.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/spacegrotesk-latin-var.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="tide.css">
+<link rel="stylesheet" href="planner.css">
+<link rel="stylesheet" href="atlas.css">
 </head>
 <body>
-<canvas id="globe" aria-label="The Earth seen from the moon, its oceans rising and falling with the tide" role="img"></canvas>
+<noscript>Enable JavaScript for the globe and planner, or <a style="color:inherit" href="/tide-times/">browse tide tables by place</a>.</noscript>
+<main id="tp-main" hidden>
+  <header class="tp-head">
+    <a class="tp-logo" href="./" aria-label="TideHere home">
+      <svg viewBox="0 0 60 50" width="54" height="45" aria-hidden="true">
+        <circle cx="30" cy="22" r="16" fill="#ffbc23"/>
+        <path d="M3 26Q10 19 18 25T34 25T50 25L57 26V45H3Z" fill="#fff"/>
+        <path d="M4 29Q11 23 20 29T37 29T55 29" fill="none" stroke="#00a6ba" stroke-width="6" stroke-linecap="round"/>
+        <path d="M9 40Q15 36 22 40T37 40T51 40" fill="none" stroke="#14395c" stroke-width="6" stroke-linecap="round"/>
+      </svg>tide<span>here</span></a>
+    <div id="tp-find">
+      <form id="tp-search" autocomplete="off">
+        <button aria-label="Search for a coast" type="submit"><svg width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.7" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></button>
+        <input type="search" id="tp-q" enterkeyhint="search" aria-label="Search a beach, harbour or town" aria-controls="tp-results" placeholder="Find a beach or town" spellcheck="false">
+        <button type="button" id="tp-near">Near me</button>
+      </form>
+      <ul id="tp-results" hidden></ul>
+      <span id="tp-search-msg" role="status"></span>
+    </div>
+    <nav><a href="/tide-times/">Tide tables</a><button id="tp-explore" type="button"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4.1" ry="9.5"/><path d="M3 12h18"/></svg>Explore globe</button></nav>
+  </header>
+  <div class="tp-hero">
+    <div class="tp-sea" aria-hidden="true"></div>
+    <section class="tp-intro">
+      <div class="tp-kicker"><span id="tp-meta"></span></div>
+      <h1 id="tp-name">Tide times</h1>
+      <p id="tp-inland"></p>
+      <p id="tp-state" aria-live="polite">Finding the next tide…</p>
+      <button id="tp-retry" type="button" hidden>Retry forecast</button>
+      <div id="tp-next" hidden></div>
+      <p id="tp-temps"></p>
+      <p id="tp-credit"></p>
+    </section>
+  </div>
+  <section id="tp-forecast" hidden>
+    <div class="tp-row">
+      <h2>Tide chart</h2>
+      <div class="tp-settings"><button id="tp-units" title="Change height units"></button><button id="tp-datum" title="Height reference"></button><button id="tp-share"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M6 11H4v10h16V11h-2"/></svg>Share day</button></div>
+    </div>
+    <div id="tp-days" role="group" aria-label="Choose a day"></div>
+    <div class="tp-row tp-legend"><span id="tp-daytitle"></span><output id="tp-probe"></output><button id="tp-now">Back to now</button></div>
+    <div id="tp-chart" role="slider" tabindex="0" aria-label="Explore the predicted tide height by time" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <svg id="tp-svg" aria-hidden="true"></svg>
+    </div>
+    <div class="tp-row tp-hint"><span>Drag the boat to explore the day</span><span id="tp-level"></span></div>
+    <div id="tp-events"></div>
+    <div id="tp-sky"></div>
+    <section id="tp-daylight" hidden><h2>Low tides in daylight</h2>
+      <p>Upcoming lows between sunrise and sunset this week</p>
+      <div id="tp-lows"></div>
+    </section>
+  </section>
+  <footer>
+    <div><p id="tp-source"></p><p id="tp-err"></p><p id="tp-official"></p><p>The curve estimates height between tide turns. The sunny band marks daylight. Check the time zone above. Manually picked points use UTC.</p></div>
+    <details><summary>Sources &amp; privacy</summary>
+      <p>NOAA station predictions where available. Open-Meteo marine model elsewhere. Local weather and geocoding by Open-Meteo. Mean sea level is approximate. MLLW means mean lower low water.</p>
+      <p>This browser remembers up to three recent places. Searches go to Open-Meteo. Forecast providers receive coordinates or a station ID to return local data. Device location is optional. Holding a point on the globe sends its coordinates to BigDataCloud to find its name.</p>
+      <p>Ocean field from EOT20, Hart-Davis et al. (2021), DGFI-TUM, <a href="https://doi.org/10.17882/79489">CC BY 4.0</a>, reduced to 1°. Natural Earth coastlines. Astronomy Engine by Don Cross.</p>
+    </details>
+    <nav><a href="/tide-times/">Browse tide tables</a><a href="/moon/">Moon phase today</a></nav>
+  </footer>
+  <dialog id="tp-dialog" aria-labelledby="tp-share-title">
+    <div class="tp-row"><h2 id="tp-share-title">Share tides</h2><button id="tp-close">Close</button></div>
+    <textarea id="tp-msg" rows="10" readonly aria-label="Forecast message"></textarea>
+    <div class="tp-row"><button id="tp-copy">Copy message</button><span id="tp-status" role="status"></span><button id="tp-send">Share</button></div>
+  </dialog>
+</main>
+<div class="at-ui">
+  <div class="at-banner">
+    <div class="at-logo">tide<span>here</span></div>
+    <div id="at-switch" role="group" aria-label="Globe layer">
+      <button id="at-tides" aria-pressed="true">Tides</button>
+      <button id="at-sun" aria-pressed="false">Day &amp; night</button>
+    </div>
+    <button type="button" id="tp-back" hidden>Tide planner</button>
+  </div>
+  <div id="at-tools">
+    <button id="at-plus" aria-label="Zoom in" title="Zoom in">+</button>
+    <button id="at-minus" aria-label="Zoom out" title="Zoom out">−</button>
+    <button id="at-home" title="Fit globe" aria-label="Fit globe"><svg viewBox="0 0 24 24" width="23" height="23" stroke="currentColor" fill="none" stroke-width="1.7"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4.2" ry="9.5"/><path d="M3 12h18"/></svg></button>
+    <button id="at-coasts" title="Coast labels" aria-label="Coast labels" aria-pressed="true"><svg viewBox="0 0 24 24" width="23" height="23" stroke="currentColor" fill="none" stroke-width="1.8"><path d="M12 22Q4 14 4 10A8 8 0 1 1 20 10Q20 14 12 22Z"/><circle cx="12" cy="10" r="2.8"/></svg></button>
+    <button id="at-my" hidden title="Zoom to selected coast" aria-label="Zoom to selected coast">◎</button>
+  </div>
+  <div id="at-flags" role="group" aria-label="Explore a coast">
+    <button class="at-port" id="at-p0" hidden><span>Atlantic City</span></button>
+    <button class="at-port" id="at-p1" hidden><span>Lisbon</span></button>
+    <button class="at-port" id="at-p2" hidden><span>Cape Town</span></button>
+    <button class="at-port" id="at-p3" hidden><span>Rio</span></button>
+    <button class="at-port" id="at-p4" hidden><span>San Francisco</span></button>
+    <button class="at-port" id="at-p5" hidden><span>Reykjavík</span></button>
+    <button class="at-port" id="at-p6" hidden><span>Sydney</span></button>
+    <button class="at-port" id="at-p7" hidden><span>Tokyo</span></button>
+    <button class="at-port" id="at-p8" hidden><span>Honolulu</span></button>
+    <button class="at-port" id="at-p9" hidden><span>Mumbai</span></button>
+    <button class="at-port" id="at-p10" hidden><span>Singapore</span></button>
+    <button class="at-port" id="at-p11" hidden><span>Auckland</span></button>
+    <button class="at-port" id="at-p12" hidden><span>Vancouver</span></button>
+    <button class="at-port" id="at-p13" hidden><span>Lima</span></button>
+    <button class="at-port" id="at-p14" hidden><span>Dakar</span></button>
+  </div>
+  <div id="at-legend"><span id="at-scale">Loading tide model…</span><span id="at-help">Drag to spin · Hold to pick a coast</span></div>
+</div>
 
-<!-- The moon: the only icon. Drawn on the canvas; this is its hit target. -->
-<button id="moon" class="moon" type="button" aria-label="Return to the moon's view of the Earth" hidden></button>
+
+<canvas id="globe" aria-label="Interactive tide globe. Drag or use the arrow keys to spin. Hold to pick a coast." role="img" tabindex="0"></canvas>
+
+<!-- Moon phase and camera control. -->
+<button id="moon" class="moon" type="button" aria-label="View Earth from the Moon" hidden><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="#436685" stroke="#ffd98e"/><path id="at-lit" fill="#ffe7a3"/><g fill="#7e562c" opacity=".22"><circle cx="11" cy="10" r="3"/><circle cx="22" cy="18" r="4"/><circle cx="13" cy="23" r="2"/></g></svg><span>Moon view<small id="at-phase"></small></span></button>
 
 <!-- Pick: hold a finger on the globe and it snaps to the nearest coast —
      a tethered preview, not a commit, until "Use this place". -->
@@ -91,11 +198,11 @@
   <p class="ro-src" id="ro-handoff"></p>
 </section>
 
-<!-- Locate: a prompt written into the field, not a card -->
+<!-- Location search in globe view -->
 <form id="locate" class="locate" autocomplete="off" hidden>
-  <h1>Tide</h1>
-  <p>The moon moving the ocean. Where is your coast?
-     Your place stays on this device.</p>
+  <h1>Find a coast</h1><button type="button" class="word" id="at-close">Cancel</button>
+  <p>Choose a beach, harbour or town.
+     Recent places are saved in your browser.</p>
   <input id="place-input" class="field" type="text" inputmode="search"
          placeholder="a beach, a harbour, a town" aria-label="Place name" spellcheck="false">
   <ul id="place-results" class="place-results" role="listbox" hidden></ul>
@@ -112,7 +219,7 @@
      &middot; <a href="/moon/">moon phase today</a></p>
 </form>
 
-<!-- Time: a hairline scrub across the bottom, and a few words -->
+<!-- Globe time controls -->
 <div id="controls" class="controls" hidden>
   <button id="btn-now" class="word" type="button">Now</button>
   <button id="btn-play" class="word" type="button" aria-pressed="false">Play</button>
@@ -121,18 +228,15 @@
   <output id="clock" class="clock" for="scrub"></output>
   <button id="btn-hide" class="word" type="button" aria-pressed="false">Hide</button>
   <button id="btn-listen" class="word" type="button" aria-pressed="false">Listen</button>
-  <button id="btn-where" class="ctl-icon" type="button" aria-label="Change place">&#8853;</button>
-  <button id="btn-about" class="ctl-icon" type="button" aria-label="About Tide" aria-expanded="false">&#9432;</button>
+  <button id="btn-where" class="ctl-icon" type="button" aria-label="Find a coast">Find coast</button>
+  <button id="btn-about" class="ctl-icon" type="button" aria-label="About Tide" aria-expanded="false">Info</button>
 </div>
 
 <!-- About: sources, what this is not -->
 <section id="about" class="about" hidden>
-  <h2>Tide</h2>
-  <p>The Earth as the moon sees it. The sea under the moon is pulled toward it
-     and the sea opposite is left behind, so the ocean stands in two long
-     bulges. The Earth turns beneath them once a day, and the bulges, held by
-     the moon, are what we call the tide. This globe shows the real ocean tide
-     from a global model, cell by cell, as light on water.</p>
+  <h2>Explore the tides</h2>
+  <p>Tap a place or hold the globe to pick a coast. Drag to turn Earth. Named coasts use local time. Manually picked points use UTC. Use the globe icon to zoom back out. Moon view follows the side facing the Moon.</p>
+  <p>Play advances one hour per second. Tides shows the modeled water level across the ocean. Dark blue means lower and turquoise means higher, relative to the model’s mean. Day &amp; night shows sunlight instead. The little white ripples are decorative.</p>
   <p>The numbers for your place are official predictions where a NOAA station
      is near, and a model estimate from Open-Meteo everywhere else — an
      open-coast estimate; harbours and estuaries can differ by 20–40 cm and
@@ -147,14 +251,14 @@
   <p class="about-src">Global tide field: EOT20 (Hart-Davis et al., 2021,
      DGFI-TUM), CC BY 4.0, downsampled to 1°. Coastlines: Natural Earth.
      Astronomy: astronomy-engine (MIT). Sea level: Open-Meteo (CC BY 4.0),
-     NOAA CO-OPS. Your place never leaves this device. No account, no ads,
-     no tracking.</p>
+     NOAA CO-OPS. Recent places are saved in this browser. Holding a point sends its coordinates to BigDataCloud for a place name. Forecast providers receive the station ID or coordinates. No account or ads.</p>
   <button class="word" type="button" id="about-close">Close</button>
 </section>
 
 <script src="telemetry.js"></script>
 <script src="lib/astronomy.js"></script>
 <script src="lib/harmonics.js"></script>
+<script src="planner.js"></script>
 <script src="tide.js"></script>
 </body>
 </html>
