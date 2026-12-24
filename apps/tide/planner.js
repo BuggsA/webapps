@@ -101,8 +101,8 @@ const TidePlanner = (() => {
     if(version!==placeVersion)return;
     if(p){
       if(!active)mode(true);
+      window.scrollTo(0,0);                     // before the wait: a slow answer must not pull a reader back up
       await enter(p,'shared');
-      window.scrollTo(0,0);
     }else render();
   }
   function updateView(on){

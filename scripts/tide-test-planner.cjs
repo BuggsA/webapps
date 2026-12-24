@@ -42,6 +42,9 @@ async function make(query="",initial={}){
  const click=dataset=>doc.listeners.click({target:{closest:()=>({dataset})}});
  return {node,store,run,click,fake,hashchange:()=>events.hashchange()};
 }
+// An await that never settles lets Node leave quietly with code 0: say so instead.
+let finished=false;
+process.on('exit',code=>{if(!finished&&!code){console.error('FAIL · the script stopped before its end (a promise never settled)');process.exitCode=1}});
 (async()=>{
  const {node,run,store,click}=await make();
  assert.equal(node('tp-name').textContent,'Atlantic City');
@@ -154,14 +157,14 @@ async function make(query="",initial={}){
  let finish;
  race.fake.fetch=url=>url.includes('product=predictions')
    ?new Promise(resolve=>{finish=()=>resolve(fetchOK(url))}):fetchOK(url);
- await race.run("enter({name:'Boston',lat:42.354,lon:-71.05,tz:'America/New_York'},'search')");
+ const late=race.run("enter({name:'Boston',lat:42.354,lon:-71.05,tz:'America/New_York'},'search')");
  await new Promise(r=>setImmediate(r));
  assert.equal(typeof finish,'function');
  await race.run("enter({name:'Atlantic City',lat:39.3567,lon:-74.4181,tz:'America/New_York'},'search')");
  await new Promise(r=>setImmediate(r));
  const current=race.run('state.series');
  assert(current);
- finish();
+ finish();await late;
  await new Promise(r=>setImmediate(r));
  assert.equal(race.run('state.series'),current);
  const key=Object.keys(race.store).find(k=>k.startsWith('tide.noaa:'));
@@ -215,6 +218,7 @@ async function make(query="",initial={}){
  // A town on a tidal river keeps its own station.
  await zone.run("enter({name:'Portland',lat:45.52,lon:-122.67,tz:'America/Los_Angeles',country:'US'},'search')");
  assert.equal(zone.run('state.inlandKm'),0);assert(zone.run('kmBetween(state.coastLat,state.coastLon,45.52,-122.67)<1'));
+ finished=true;
  console.log('PASS · home coast, shared day, static NOAA backup, seven days, chart, globe deep link, moon, layers, drag, zoom, playback, port, storage, station logic, units, sharing, switching coasts, stale cache, retry and offline failure');
 })().catch(err=>{console.error(err.stack.slice(-700));process.exitCode=1});
 
