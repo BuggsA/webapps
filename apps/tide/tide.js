@@ -82,7 +82,7 @@ const state = {
                           // source (Open-Meteo's marine model covers a NOAA-official coast too — a
                           // NOAA station's own predictions carry no water-temperature sensor reading)
   units: (() => { try { const u = localStorage.getItem(LS_UNITS); if (u === 'ft' || u === 'm') return u; } catch (_) {} return /-US$/i.test(navigator.language || '') ? 'ft' : 'm'; })(),
-  datum: (() => { try { return localStorage.getItem(LS_DATUM) === 'mllw' ? 'mllw' : 'msl'; } catch (_) { return 'msl'; } })(),
+  datum: (() => { try { const d = localStorage.getItem(LS_DATUM); return d === 'mllw' || d === 'msl' ? d : null; } catch (_) { return null; } })(),   // null: not chosen, see datumNow()
 };
 const cam = { lat: 0, lon: 0, zoom: 1 };            // what is drawn
 const view = { mode: 'moon', off: { lat: 0, lon: 0 }, pan: { lat: 0, lon: 0 }, zoom: 1,
@@ -185,6 +185,7 @@ function civilTwilight(lat, lon, dayStartMs) {
 
 /* --- DATA -------------------------------------------------------------- */
 async function loadLand() {
+  if (land110) return;
   const r = await fetch('data/land-110m.json'); const j = await r.json();
   land110 = j.rings.map(f => new Float32Array(f));
   geo110 = prepRings(land110);
@@ -296,7 +297,8 @@ function stepCamera(dtMs) {
 }
 function flyToPlace() {
   view.mode = 'place'; view.pan = { lat: state.coastLat, lon: state.coastLon }; view.zoom = ZOOM_PLACE; view.fly = 1; view.ease = null;
-  loadCoast(); dirty = true;
+  if (!TidePlanner.active) loadCoast();          // the planner draws no coastline: do not race the tide for it
+  dirty = true;
 }
 function backToMoon() {
   view.mode='moon';view.off={lat:0,lon:0};view.ease=null;
@@ -907,7 +909,7 @@ function attachExtras(series, lat, lon, key) {
       if (v == null || state.series !== series) return;   // superseded by a newer place
       series.mllwOffset = v; cacheSet(key, series);
       syncUnitControls();
-      if (state.datum === 'mllw') updateReadout(true);
+      if (datumNow() === 'mllw') updateReadout(true);
     });
   }
   if (!series.cmp) {
@@ -962,12 +964,28 @@ function stationSeries(st,raw){
 }
 
 let placeVersion = 0, seriesRequest = 0;
+// The five starter coasts, copied from data/noaa-stations.json, so a first
+// visit asks NOAA straight away instead of waiting for the whole index.
+const starterStations=[
+  ['8534720','Atlantic City (Ocean)',39.3567,-74.4181],['8443970','BOSTON',42.3539,-71.0503],
+  ['8724580','KEY WEST',24.5557,-81.8079],['9414290','SAN FRANCISCO (Golden Gate)',37.8063,-122.4659],
+  ['9447130','SEATTLE (Madison St.), Elliott Bay',47.6026,-122.3393]
+];
+function starterStation(lat,lon){
+  const s=starterStations.find(x=>x[2]===lat&&x[3]===lon);
+  return s?{id:s[0],name:s[1],lat:s[2],lon:s[3],km:0}:null;
+}
+async function stationNear(lat,lon){
+  const s=starterStation(lat,lon);
+  if(s)return s;
+  await loadStations();
+  return nearestStation(lat,lon);
+}
 async function loadSeries() {
   const version = placeVersion,request = ++seriesRequest;
   const lat = state.coastLat, lon = state.coastLon;
-  await loadStations();
+  const st = await stationNear(lat, lon);
   if (version !== placeVersion || request !== seriesRequest) return;
-  const st = nearestStation(lat, lon);
   // ':v2' bumps past any cached NOAA series from before mllwOffset existed
   // (unlike the model path, NOAA has no async step to backfill it lazily —
   // mean isn't recoverable from turns alone once it's already subtracted).
@@ -1031,9 +1049,16 @@ function heightAt(t) {
 // phase 8 datum toggle: every absolute height reading on the page routes
 // through heightNum (fmtHeight/fmtHeightPlain both call it), so shifting
 // the reference here is the one place that needs to know about it.
+// Until someone chooses, NOAA stations read from MLLW: it is what US tide
+// tables print and what every /tide-times/ page shows. The first seaside build
+// said -11.0 ft for a Seattle low its own place page called -3.9 (2026-12-24).
+// The model has no official datum, so it stays on mean sea level.
+function datumNow() {
+  return state.datum || (state.series && state.series.src === 'noaa' ? 'mllw' : 'msl');
+}
 function displayHeight(m) {
   const s = state.series;
-  return (state.datum === 'mllw' && s && s.mllwOffset != null) ? m - s.mllwOffset : m;
+  return (datumNow() === 'mllw' && s && s.mllwOffset != null) ? m - s.mllwOffset : m;
 }
 function heightNum(m) {
   const v = state.units === 'ft' ? displayHeight(m) * 3.28084 : displayHeight(m);
@@ -1404,7 +1429,7 @@ function datumLabel(d, s) {
 }
 function syncUnitControls() {
   el.btnUnits.textContent = state.units;
-  el.btnDatum.textContent = datumLabel(state.datum, state.series);
+  el.btnDatum.textContent = datumLabel(datumNow(), state.series);
 }
 function setUnits(u) {
   state.units = u;
@@ -1417,7 +1442,7 @@ function setDatum(d) {
   updateReadout(true);
 }
 el.btnUnits.addEventListener('click', () => { setUnits(state.units === 'ft' ? 'm' : 'ft'); track('units', { u: state.units }); });
-el.btnDatum.addEventListener('click', () => { setDatum(state.datum === 'msl' ? 'mllw' : 'msl'); track('datum', { d: state.datum }); });
+el.btnDatum.addEventListener('click', () => { setDatum(datumNow() === 'msl' ? 'mllw' : 'msl'); track('datum', { d: state.datum }); });
 
 /* --- WEEK -----------------------------------------------------------------
    Phase 7 (docs/tide-v2-plan.md): the curve and the next-4-turns list only
@@ -1711,9 +1736,17 @@ async function enter(item, how) {
   state.located = true; state.series = null; weekOpen = false; twilightCache.clear();
   state.coastLat=state.lat; state.coastLon=state.lon; state.inlandKm=0;
   if (TidePlanner.active) updateReadout(true);
-  await loadCoast();
+  // A NOAA station within reach settles it: the place has a tide. Only without
+  // one is the 250 KB coastline needed, to find the sea. This is faster, and
+  // right for tidal rivers: Portland, Oregon used to be sent 83 km to the
+  // open coast although a station stands in the town (2026-12-24).
+  const direct = await stationNear(state.lat, state.lon);
   if (version !== placeVersion) return;
-  const nc = nearestCoast(state.lat, state.lon);
+  if (!direct) {
+    await loadCoast();
+    if (version !== placeVersion) return;
+  }
+  const nc = direct ? { km: 0, lat: state.lat, lon: state.lon } : nearestCoast(state.lat, state.lon);
   state.inlandKm = nc.km;
   if (nc.km > INLAND_KM) { state.coastLat = nc.lat; state.coastLon = nc.lon; } else { state.coastLat = state.lat; state.coastLon = state.lon; }
   if (!['featured', 'shared', 'saved'].includes(how)) rememberPlace();
@@ -1722,11 +1755,12 @@ async function enter(item, how) {
   el.readout.hidden = false; el.controls.hidden = false;
   updateReadout(true);
   flyToPlace();
-  loadSeries();
+  const answered = loadSeries();
   const cLat = state.coastLat, cLon = state.coastLon;
   loadAirTemp(cLat, cLon).then(a => { if (version === placeVersion) { state.airTemp = a; updateReadout(true); } });
   loadWaterTemp(cLat, cLon).then(a => { if (version === placeVersion) { state.seaTemp = a; updateReadout(true); } });
   track('enter', { how, inland: nc.km > INLAND_KM ? 1 : 0 });
+  return answered;
 }
 
 /* --- PICK -----------------------------------------------------------------
@@ -1752,30 +1786,68 @@ function pickName(j) {
   if (j.principalSubdivision && j.countryName) return j.principalSubdivision + ', ' + j.countryName;
   return j.countryName || 'This coast';
 }
+// The time zone of a point picked by hand. US coasts are read off the nearest
+// NOAA station's state, offline; elsewhere Open-Meteo is asked about the
+// nearest land. Null when neither knows, and the times are then labelled UTC.
+const STATE_TZ = { HI: 'Pacific/Honolulu', PR: 'America/Puerto_Rico', VI: 'America/Puerto_Rico' };
+for (const s of ['AL', 'MS', 'LA', 'TX']) STATE_TZ[s] = 'America/Chicago';
+for (const s of ['CA', 'OR', 'WA']) STATE_TZ[s] = 'America/Los_Angeles';
+for (const s of ['ME', 'NH', 'MA', 'RI', 'CT', 'NY', 'NJ', 'PA', 'DE', 'MD', 'DC', 'VA', 'NC', 'SC', 'GA']) STATE_TZ[s] = 'America/New_York';
+function usZone(lat, lon) {
+  let best = null, bd = 40;                              // km
+  for (const s of stations || []) if (s[5]) { const d = kmBetween(lat, lon, s[2], s[3]); if (d < bd) { bd = d; best = s[5]; } }
+  if (best === 'FL') return lon < -85.5 || (lon < -85.39 && lat > 29.9) ? 'America/Chicago' : 'America/New_York';   // the Panhandle, west of Port St. Joe
+  if (best === 'AK') return lat < 54 && (lon < -169.5 || lon > 0) ? 'America/Adak' : 'America/Anchorage';          // the western Aleutians
+  return STATE_TZ[best] || null;
+}
+async function pickZone(lat, lon, country) {
+  if (['US', 'PR', 'VI'].includes(country)) {
+    await loadStations();
+    const z = usZone(lat, lon);
+    if (z) return z;
+  }
+  try {
+    const nc = nearestCoast(lat, lon);
+    const j = await fetchJSON('https://api.open-meteo.com/v1/forecast?latitude=' + nc.lat.toFixed(3) + '&longitude=' + nc.lon.toFixed(3) + '&forecast_days=1&timezone=auto', 5000);
+    new Intl.DateTimeFormat('en-US', { timeZone: j.timezone });    // throws on a name this browser lacks
+    return /^(GMT|UTC|Etc\/)/.test(j.timezone) ? null : j.timezone;
+  } catch (_) { return null; }
+}
 async function startPick(px, py) {
   const u = unproject(px, py);
   if (!u) return;                                      // missed the globe
   const nc = nearestCoast(u.lat, u.lon);
   const lat = nc.km > INLAND_KM ? nc.lat : u.lat, lon = nc.km > INLAND_KM ? nc.lon : u.lon;
-  pendingPick = { lat, lon, name: '', country: '' };
+  const pick = pendingPick = { lat, lon, name: '', country: '', zone: null };
   el.pickName.textContent = 'Finding this place…';
   el.pick.hidden = false;
   dirty = true;
   if (navigator.vibrate) navigator.vibrate(12);
   track('longpress');
+  let named;
+  pick.zone = new Promise(done => { named = done; }).then(cc => pickZone(lat, lon, cc));
   try {
     const url = 'https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=' + lat.toFixed(4) + '&longitude=' + lon.toFixed(4) + '&localityLanguage=en';
-    const j = await (await fetch(url)).json();
+    const j = await fetchJSON(url, 6000);
+    named(j.countryCode || '');
     if (!pendingPick || pendingPick.lat !== lat || pendingPick.lon !== lon) return;   // superseded by a newer pick
     pendingPick.name = pickName(j); pendingPick.country = j.countryCode || '';
     el.pickName.textContent = pendingPick.name;
   } catch (_) {
+    named('');
     if (pendingPick && pendingPick.lat === lat && pendingPick.lon === lon) el.pickName.textContent = 'This coast';
   }
 }
-el.pickUse.addEventListener('click', () => {
-  if (!pendingPick) return;
-  const item = { lat: pendingPick.lat, lon: pendingPick.lon, name: pendingPick.name || 'Selected coast', tz: 'UTC', country: pendingPick.country };
+el.pickUse.addEventListener('click', async () => {
+  const pick = pendingPick;
+  if (!pick) return;
+  let tz = null;
+  if (pick.zone) {
+    el.pickUse.disabled = true;
+    try { tz = await pick.zone; } finally { el.pickUse.disabled = false; }
+    if (pendingPick !== pick) return;                    // dismissed, or picked again, while waiting
+  }
+  const item = { lat: pick.lat, lon: pick.lon, name: pick.name || 'Selected coast', tz: tz || 'UTC', country: pick.country };
   cancelPick();
   enter(item, 'pick');
 });
@@ -2017,16 +2089,15 @@ async function init() {
   el.moon.hidden = false;
   requestAnimationFrame(frame);              // paint() is already safe with no land/field/series loaded
   const globe = new URLSearchParams(location.search).get('view') === 'globe';
-  const land = loadLand().catch(() => {});
   if (globe) TidePlanner.openGlobe();
   const version = placeVersion;
   const shared = !globe && await TidePlanner.readLink();
   if (version === placeVersion && (globe || TidePlanner.active)) {
     if (shared) await enter(shared, 'shared');
     else if (saved) await enter({ ...saved, name: saved.place }, 'saved');
-    else if (!globe) TidePlanner.initial();
+    else if (!globe) await TidePlanner.initial();
   }
-  await land;
+  await loadLand().catch(() => {});             // after the tide has answered: only the globe draws it
   track('load', { saved: saved ? 1 : 0, reduced: REDUCED ? 1 : 0 });
 }
 init();

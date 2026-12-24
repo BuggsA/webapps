@@ -94,6 +94,17 @@ const TidePlanner = (() => {
     }
     return {...p,sharedDay:params.get('date')||''};
   }
+  // A shared link opened in a tab that is already here only changes the hash.
+  async function followLink(){
+    if(!location.hash)return;
+    const version=placeVersion,p=await readLink();
+    if(version!==placeVersion)return;
+    if(p){
+      if(!active)mode(true);
+      await enter(p,'shared');
+      window.scrollTo(0,0);
+    }else render();
+  }
   function updateView(on){
     if(!window.history?.pushState)return;
     const url=new URL(location.href);
@@ -126,7 +137,7 @@ const TidePlanner = (() => {
   const date=t=>format(t,{weekday:'short',month:'short',day:'numeric'});
   const h=v=>heightNum(v)+' '+state.units;
   const stamp=t=>format(t,{hour:'numeric',minute:'2-digit',timeZoneName:'short'});
-  const datum=()=>state.datum==='mllw'&&state.series?.mllwOffset!=null?
+  const datum=()=>datumNow()==='mllw'&&state.series?.mllwOffset!=null?
     (state.series.src==='model'?'Estimated MLLW':'MLLW'):'Approx. mean sea level';
   function until(t){
     const mins=Math.ceil(Math.max(t-state.t,0)/60000);
@@ -149,6 +160,8 @@ const TidePlanner = (() => {
     const s=state.series;
     return (s.expired?'Old cached forecast · ':'')+(s.src==='noaa'?(s.fromTable?'Saved NOAA table · ':'NOAA predictions · ')+s.name:'Open-Meteo · Open-coast model estimate');
   }
+  // While the first answer is on its way its space is held, so nothing jumps.
+  const settle=()=>$('tp-main').classList.remove('tp-loading');
   function render(){
     if(!active||!state.located)return;
     const s=state.series, now=state.t;
@@ -159,7 +172,6 @@ const TidePlanner = (() => {
     $('tp-meta').textContent=date(now)+' · '+stamp(now);
     $('tp-featured').hidden=!featured||same(homePlace,state);
     $('tp-temps').textContent=el.roTemp.textContent;
-    $('tp-temps').hidden=!el.roTemp.textContent;
     $('tp-inland').textContent=state.inlandKm>INLAND_KM?'Nearest coast · about '+Math.round(state.inlandKm)+' km from this place':'';
     $('tp-source').textContent=currentSource=source();
     $('tp-err').textContent=el.roError.textContent;
@@ -169,6 +181,7 @@ const TidePlanner = (() => {
     $('tp-forecast').hidden=!ready;
     $('tp-next').hidden=!ready;
     $('tp-retry').hidden=(!failing&&!s)||(ready&&!s.expired);
+    if(ready||failing||s)settle();
     if(!ready){
       $('tp-credit').textContent=s?.expired?'This saved forecast is out of date.':'';range=null;
       $('tp-state').textContent=failing||s?'No current prediction available.':'Loading tide times…';
@@ -385,6 +398,7 @@ const TidePlanner = (() => {
       window.scrollTo(0,0);
     }else{
       if(!field && fieldStatus!=='pending') loadField();
+      loadLand().then(loadCoast).catch(()=>{});
       // The featured coast is a starting suggestion, not the user's selection.
       if(featured && state.located && !same(homePlace,state)){
         placeVersion++;
@@ -461,6 +475,7 @@ const TidePlanner = (() => {
     $('tp-explore').onclick=()=>navigate(false);
     $('tp-back').onclick=()=>navigate(true);
     window.addEventListener('popstate',syncLocation);
+    window.addEventListener('hashchange',followLink);
     $('tp-retry').onclick=async()=>{
       failing=false;
       $('tp-retry').disabled=true;
@@ -468,7 +483,7 @@ const TidePlanner = (() => {
       finally { $('tp-retry').disabled=false; }
     };
     $('tp-units').onclick=()=>setUnits(state.units==='ft'?'m':'ft');
-    $('tp-datum').onclick=()=>setDatum(state.datum==='msl'?'mllw':'msl');
+    $('tp-datum').onclick=()=>setDatum(datumNow()==='msl'?'mllw':'msl');
     $('tp-now').onclick=()=>changeDay(0);
     $('tp-share').onclick=share;
     $('tp-close').onclick=()=>$('tp-dialog').close();

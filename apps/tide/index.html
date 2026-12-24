@@ -40,10 +40,15 @@
 <link rel="stylesheet" href="tide.css">
 <link rel="stylesheet" href="planner.css">
 <link rel="stylesheet" href="atlas.css">
+<noscript><style>#tp-main{display:none}</style></noscript>
 </head>
-<body>
+<body class="planning">
 <noscript>Enable JavaScript for the globe and planner, or <a style="color:inherit" href="/tide-times/">browse tide tables by place</a>.</noscript>
-<main id="tp-main" hidden>
+<main id="tp-main" class="tp-loading">
+<script>
+// The planner shows from the first paint; a link to the globe skips it.
+if(new URLSearchParams(location.search).get('view')==='globe'){document.body.classList.remove('planning');document.getElementById('tp-main').hidden=true;}
+</script>
   <header class="tp-head">
     <a class="tp-logo" id="tp-logo-home" href="./" aria-label="TideHere home">
       <svg viewBox="0 0 60 50" width="54" height="45" aria-hidden="true">
@@ -80,8 +85,8 @@
       <p id="tp-state" role="status">Finding the next tide…</p>
       <button id="tp-retry" type="button" hidden>Retry forecast</button>
       <div id="tp-next" hidden></div>
-      <p id="tp-temps"></p>
       <p id="tp-credit"></p>
+      <p id="tp-temps"></p>
     </section>
   </div>
   <section id="tp-forecast" hidden>
@@ -103,7 +108,7 @@
     </section>
   </section>
   <footer>
-    <div><p id="tp-source"></p><p id="tp-err"></p><p id="tp-official"></p><p>The line estimates water height between tide turns. Yellow marks daylight. Times use the coast’s time zone, or UTC for a point picked by hand.</p></div>
+    <div><p id="tp-source"></p><p id="tp-err"></p><p id="tp-official"></p><p>The line estimates water height between tide turns. Yellow marks daylight. Times use the coast’s time zone, or UTC where a picked point’s zone is unknown.</p></div>
     <details><summary>Sources &amp; privacy</summary>
       <p>NOAA station predictions where available. Open-Meteo marine model elsewhere. Local weather and geocoding by Open-Meteo. MSL means mean sea level and is approximate here. MLLW means mean lower low water.</p>
       <p>This browser remembers up to three recent places and your optional home coast. Choose Home again to unpin it. Searches go to Open-Meteo. Forecast providers receive coordinates or a station ID to return local data. Device location is optional. Holding a point on the globe sends its coordinates to BigDataCloud to find its name.</p>
@@ -241,7 +246,7 @@
 <!-- About: sources, what this is not -->
 <section id="about" class="about" hidden>
   <h2>Explore the tides</h2>
-  <p>Tap a place or hold the globe to pick a coast. Drag to turn Earth. Named coasts use local time. Manually picked points use UTC. Use the globe icon to zoom back out. Moon view follows the side facing the Moon.</p>
+  <p>Tap a place or hold the globe to pick a coast. Drag to turn Earth. Times are local to the coast, or marked UTC where a picked point’s zone is unknown. Use the globe icon to zoom back out. Moon view follows the side facing the Moon.</p>
   <p>Play advances one hour per second. Tides shows the modeled water level across the ocean. Dark blue means lower and turquoise means higher, relative to the model’s mean. Day &amp; night shows sunlight instead. The little white ripples are decorative.</p>
   <p>The numbers for your place are official predictions where a NOAA station
      is near, and a model estimate from Open-Meteo everywhere else — an

@@ -124,7 +124,9 @@ body.planning{color-scheme:light;overflow:auto;height:auto;min-height:100%;backg
 #tp-results button span,#tp-results small{overflow-wrap:anywhere}
 #tp-main #tp-daytitle{white-space:nowrap}
 #tp-chart{box-shadow:inset 0 0 0 1px #173d5411}
-#tp-temps:empty,#tp-credit:empty{display:none}
+#tp-credit:empty{display:none}
+#tp-main #tp-temps{min-height:1.45em;margin-top:7px;font-size:.918rem}
+.tp-loading footer{visibility:hidden}
 #tp-main .tp-settings button{min-width:42px}
 @media(min-width:1500px){#tp-main .tp-sea{width:1452px;left:auto;mask-image:linear-gradient(to left,#000 88%,transparent)}}
 @media(min-width:1800px){#tp-main .tp-sea{right:calc((100vw - 1800px)/2);mask-image:linear-gradient(to left,transparent,#000 8%,black 86%,transparent)}}

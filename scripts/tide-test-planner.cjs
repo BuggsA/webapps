@@ -19,7 +19,8 @@ async function make(query="",initial={}){
  const store={...initial},doc=new El();doc.body=new El();doc.createElement=()=>new El();doc.getElementById=node;
  const location=new URL('https://tidehere.app/'+query);
  const history={pushState:(_s,_t,url)=>location.href=url,replaceState:(_s,_t,url)=>location.href=url};
- const fake={location,history,URL,AbortController,URLSearchParams,Date:Clock,document:doc,Intl,performance,navigator:{language:'en-US',onLine:true},localStorage:{getItem:k=>store[k]??null,setItem:(k,v)=>store[k]=v,removeItem:k=>delete store[k]},matchMedia:()=>({matches:false}),console,requestAnimationFrame:blank,addEventListener:blank,setTimeout,clearTimeout,scrollTo:blank,innerWidth:1100,innerHeight:780,fetch:async url=>{
+ const events={};
+ const fake={location,history,URL,AbortController,URLSearchParams,Date:Clock,document:doc,Intl,performance,navigator:{language:'en-US',onLine:true},localStorage:{getItem:k=>store[k]??null,setItem:(k,v)=>store[k]=v,removeItem:k=>delete store[k]},matchMedia:()=>({matches:false}),console,requestAnimationFrame:blank,addEventListener:(k,f)=>{events[k]=f},setTimeout,clearTimeout,scrollTo:blank,innerWidth:1100,innerHeight:780,fetch:async url=>{
   if(url.startsWith('data/')){
     const b=fs.readFileSync(path.join(app,url));
     return {ok:true,json:async()=>JSON.parse(b),arrayBuffer:async()=>b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength)};
@@ -39,7 +40,7 @@ async function make(query="",initial={}){
  }
  await fake.initialized;await new Promise(r=>setImmediate(r));
  const click=dataset=>doc.listeners.click({target:{closest:()=>({dataset})}});
- return {node,store,run,click,fake};
+ return {node,store,run,click,fake,hashchange:()=>events.hashchange()};
 }
 (async()=>{
  const {node,run,store,click}=await make();
@@ -52,7 +53,7 @@ async function make(query="",initial={}){
  node('tp-share').onclick();assert.match(node('tp-msg').value,/Dec 25/);
  node('tp-close').onclick();
  assert(!store['tide.places']);assert(run('!!state.series'));
- run('frame(1000);frame(1200)');assert(run('!field && !!geo50 && !!land110'));
+ run('frame(1000);frame(1200)');assert(run('!field && !geo50 && !!land110'));assert(run('stations===null'));
  assert.match(node('tp-source').textContent,/NOAA/);
  assert(node('tp-next').innerHTML.indexOf('Next low')>node('tp-next').innerHTML.indexOf('Next high'));
  for(let i=0;i<7;i++){
@@ -139,7 +140,7 @@ async function make(query="",initial={}){
  assert(!direct.node('tp-msg').value.includes('39.3567'));
  const live=await make();assert(!live.store['tide.places']);
  assert.match(live.node('tp-source').textContent,/NOAA/);
- live.node('tp-datum').onclick();assert.match(live.node('tp-datum').textContent,/MLLW/);
+ assert.equal(live.node('tp-datum').textContent,'MLLW');live.node('tp-datum').onclick();assert.equal(live.node('tp-datum').textContent,'MSL');
  live.node('tp-share').onclick();assert.match(live.node('tp-msg').value,/Atlantic City/);
  assert(!live.node('tp-msg').value.includes('39.3567'));
  live.node('tp-q').listeners.focus();live.click({place:'1'});await new Promise(r=>setImmediate(r));
@@ -196,6 +197,24 @@ async function make(query="",initial={}){
  assert.match(model.node('tp-source').textContent,/Open-Meteo/);
  assert.match(model.node('tp-next').innerHTML,/Next high tide/);
  assert(!model.node('tp-forecast').hidden);
+ // Heights: a NOAA coast reads from MLLW until the visitor chooses, a choice is kept, the model stays on MSL.
+ const fresh=await make('#coast=Seattle');
+ assert.equal(fresh.node('tp-datum').textContent,'MLLW');assert.match(fresh.node('tp-next').innerHTML,/\+4\.9 ft/);
+ fresh.node('tp-datum').onclick();assert.equal(fresh.node('tp-datum').textContent,'MSL');assert.equal(fresh.store['tide.datum'],'msl');
+ assert.equal((await make('',{'tide.datum':'msl'})).node('tp-datum').textContent,'MSL');
+ assert.equal(model.run('datumNow()'),'msl');
+ // A shared link followed inside an open tab, from the planner.
+ fresh.fake.location.hash='coast=Key+West&date=2026-12-26';
+ await fresh.hashchange();await new Promise(r=>setImmediate(r));
+ assert.equal(fresh.node('tp-name').textContent,'Key West');assert.match(fresh.node('tp-daytitle').textContent,/Dec 26/);
+ // Picked points: US zones offline, the split states, and none invented.
+ const zone=await make();await zone.run('loadStations()');
+ for(const [lat,lon,tz] of [[39,-74.8,'America/New_York'],[30.39,-86.59,'America/Chicago'],[29.66,-84.9,'America/New_York'],[21.35,-157.96,'Pacific/Honolulu'],[57.12,-170.28,'America/Anchorage'],[51.86,-176.63,'America/Adak'],[46.2,-124,'America/Los_Angeles'],[18.4,-66.1,'America/Puerto_Rico']])
+   assert.equal(zone.run(`usZone(${lat},${lon})`),tz,lat+','+lon);
+ assert.equal(await zone.run("pickZone(38.7,-9.4,'PT')"),null);
+ // A town on a tidal river keeps its own station.
+ await zone.run("enter({name:'Portland',lat:45.52,lon:-122.67,tz:'America/Los_Angeles',country:'US'},'search')");
+ assert.equal(zone.run('state.inlandKm'),0);assert(zone.run('kmBetween(state.coastLat,state.coastLon,45.52,-122.67)<1'));
  console.log('PASS · home coast, shared day, static NOAA backup, seven days, chart, globe deep link, moon, layers, drag, zoom, playback, port, storage, station logic, units, sharing, switching coasts, stale cache, retry and offline failure');
 })().catch(err=>{console.error(err.stack.slice(-700));process.exitCode=1});
 
