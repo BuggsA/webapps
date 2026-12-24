@@ -70,6 +70,11 @@ BY_ID = {'1619910': ('Pacific/Midway', 'Midway Atoll'), '1630000': ('Pacific/Gua
          '1631428': ('Pacific/Guam', 'Guam'), '1820000': ('Pacific/Kwajalein', 'Marshall Islands'),
          '1890000': ('Pacific/Wake', 'Wake Island')}
 
+# Stations NOAA files under the wrong time zone: its local times there are an
+# hour off, so they are read in NOAA's zone and written in the real one.
+ZONE_FIX = {k: v for k, v in json.load(open(os.path.join(ROOT, 'scripts', 'tide-zone-fixes.json'))).items()
+            if not k.startswith('_')}
+
 # Stations under 2.5 mi from another give near-identical pages - the very
 # thing that gets a site's pages treated as bulk duplicates. One of each such
 # pair is dropped: the one whose name fewer people would search for.
@@ -214,9 +219,25 @@ def load():
         if not tz or not region:
             print('skip (zone/region)', sid, st['name'], st['state'])
             continue
+        # the zone NOAA's local times are written in - not always the real one
+        zi = ZoneInfo(tz)
+        fix = ZONE_FIX.get(sid)
+        if fix:
+            if tz != fix['filed']:
+                print('WARNING: NOAA changed the zone of', sid, st['name'], '- recheck tide-zone-fixes.json')
+            zi, tz = ZoneInfo(fix['noaa']), fix['zone']
+            std = ZoneInfo(tz).utcoffset(datetime.datetime(YEAR, 1, 1)).total_seconds() / 3600
+            for c in cons:   # NOAA's local phases carry the same wrong zone
+                if c.get('phase_GMT') is not None:
+                    c['phase_local'] = (c['phase_GMT'] + c['speed'] * std) % 360
         rows = []
         for p in preds:
             dt = p['t']
+            if fix:
+                dt = (datetime.datetime.strptime(dt, '%Y-%m-%d %H:%M').replace(tzinfo=zi)
+                      .astimezone(ZoneInfo(tz)).strftime('%Y-%m-%d %H:%M'))
+                if not dt.startswith(str(YEAR)):
+                    continue
             rows.append({'date': ymd(dt[:10]), 'time': dt[11:16], 'v': float(p['v']), 'type': p['type']})
         # NOAA's official turns from just before the build to the end of YEAR,
         # written into the page as its first answer (2026-11-16): the harmonic
@@ -227,7 +248,7 @@ def load():
             lead = json.load(open(os.path.join(d, f'hilo-lead-{YEAR}.json'))).get('predictions') or []
         except (OSError, ValueError):
             lead = []
-        zi, ship, seen = ZoneInfo(tz), [], set()
+        ship, seen = [], set()
         for p in lead + preds:
             if p['t'] in seen:
                 continue

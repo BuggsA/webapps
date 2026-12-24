@@ -16,7 +16,7 @@
    The source line always says which one you are reading. If NOAA does not
    answer, the page's own prediction stays, and says so.
 
-   Times are the station's local time (NOAA's lst_ldt), not the reader's:
+   Times are the station's local time, not the reader's:
    someone in Denver reading the Seattle page wants Seattle's tide clock.
    ========================================================================== */
 (function () {
@@ -128,15 +128,20 @@
   }
   var shown = null;
 
+  // Asked for in UTC and put into the station's zone here, never NOAA's own
+  // local time: NOAA files four of these stations under the wrong zone and its
+  // clock there is an hour off (scripts/tide-zone-fixes.json, 2026-12-24).
+  function utcToMs(s) { return Date.parse(s.replace(' ', 'T') + 'Z'); }
   function fromNoaa(today) {
+    // from the day before: the curve needs the turn before midnight (week() skips past days)
+    var from = new Date(dayStart(today) - 25 * 3600e3).toISOString().slice(0, 10).replace(/-/g, '');
     var url = 'https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?product=predictions'
-      // from yesterday: the curve needs the turn before midnight (week() skips past days)
-      + '&station=' + S.id + '&begin_date=' + key(dayStart(today) - 3600e3).replace(/-/g, '') + '&range=' + (DAYS * 24 + 36)
-      + '&datum=MLLW&units=english&time_zone=lst_ldt&interval=hilo&format=json&application=tidehere';
+      + '&station=' + S.id + '&begin_date=' + from + '&range=' + (DAYS * 24 + 72)
+      + '&datum=MLLW&units=english&time_zone=gmt&interval=hilo&format=json&application=tidehere';
     return fetch(url).then(function (r) { if (!r.ok) throw new Error('noaa ' + r.status); return r.json(); })
       .then(function (j) {
         if (!j.predictions || !j.predictions.length) throw new Error('noaa empty');
-        return j.predictions.map(function (p) { return { t: localToMs(p.t), v: +p.v, type: p.type }; });
+        return j.predictions.map(function (p) { return { t: utcToMs(p.t), v: +p.v, type: p.type }; });
       });
   }
 
@@ -252,11 +257,11 @@
     var el = $('now-temp');
     if (!S.wt || !el) return;
     var url = 'https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?product=water_temperature&date=latest'
-      + '&station=' + S.id + '&units=english&time_zone=lst_ldt&format=json&application=tidehere';
+      + '&station=' + S.id + '&units=english&time_zone=gmt&format=json&application=tidehere';
     fetch(url).then(function (r) { return r.json(); }).then(function (j) {
       var d = j.data && j.data[0];
       if (!d || d.v === '' || isNaN(+d.v)) throw new Error('no reading');
-      var f = +d.v, c = (f - 32) * 5 / 9, t = localToMs(d.t), age = Date.now() - t;
+      var f = +d.v, c = (f - 32) * 5 / 9, t = utcToMs(d.t), age = Date.now() - t;
       var when = age > 6 * 3600e3 ? 'last reading ' + fMd.format(new Date(t)) + ', ' + time(t) : 'at ' + time(t);
       el.innerHTML = 'Water <span class="n">' + f.toFixed(0) + '°F</span> <span class="soft"><span class="n">'
         + c.toFixed(0) + '°C</span> · ' + when + '</span>';
